@@ -55,8 +55,9 @@ import lucee.runtime.type.Collection;
 import lucee.runtime.type.Collection.Key;
 import lucee.runtime.type.ObjectWrap;
 import lucee.runtime.type.Query;
+import lucee.runtime.type.scope.Scope;
 import lucee.runtime.type.Struct;
-import lucee.runtime.type.StructImpl;
+import lucee.runtime.type.util.StructUtil;
 import lucee.runtime.type.UDF;
 import lucee.runtime.type.dt.DateTime;
 import lucee.runtime.type.dt.DateTimeImpl;
@@ -184,8 +185,9 @@ public final class ScriptConverter extends ConverterSupport {
 	 */
 	public void _serializeStruct(Struct struct, StringBuilder sb, Set<Object> done) throws ConverterException {
 		sb.append(goIn());
-		boolean ordered = struct instanceof StructImpl && (((StructImpl) struct).getType() == Struct.TYPE_LINKED || ((StructImpl) struct).getType() == StructImpl.TYPE_LINKED_NOT_SYNC);
-
+		// Lucee's cfmlserialize wire form: an ordered struct is the [k:v] literal, not a JSON object.
+		// TODO WORKAROUND: scopes keep the object form, not the ordered literal — the shape predates the ordered-ness verdict and changing it breaks serialize( arguments ) callers
+		boolean ordered = !(struct instanceof Scope) && StructUtil.isOrdered( struct );
 		if (ordered) sb.append('[');
 		else sb.append('{');
 		Iterator<Entry<Key, Object>> it = struct.entryIterator();
