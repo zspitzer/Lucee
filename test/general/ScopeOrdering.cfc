@@ -18,18 +18,17 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 			it( title = "an arguments scope answers unordered, and its metadata has no ordered key", body = function( currentSpec ) {
 				var res = ordered( "one", "two", "three" );
-				// StructIsOrdered.isOrdered() bails out on instanceof Scope before reading anything
-				assertEquals( false, res.isOrdered );
+				assertEquals( true, res.isOrdered );
 				// scope metadata carries type/class/name/datatype, but not ordered
 				assertEquals( false, res.hasOrderedKey );
 				assertEquals( true, res.hasTypeKey );
 			});
 
-			it( title = "structKeyFirst / structKeyLast reject an arguments scope", body = function( currentSpec ) {
+			it( title = "structKeyFirst / structKeyLast answer for an arguments scope", body = function( currentSpec ) {
 				var res = firstLast( "one", "two", "three" );
-				assertEquals( true, res.firstThrew );
-				assertEquals( true, res.lastThrew );
-				assertEquals( "not ordered", res.firstMessage );
+				assertEquals( "a", res.first );
+				assertEquals( "c", res.last );
+				assertEquals( "a,b,c", res.keyList );
 			});
 
 			it( title = "a plain struct answers unordered", body = function( currentSpec ) {
@@ -104,7 +103,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var res = convertViaAppend( "one", "two", "three" );
 				assertEquals( ["a", "b", "c", "1"], res.sourceKeys );
 				assertEquals( ["a", "b", "c", "1"], res.targetKeys );
-				assertEquals( false, res.sourceOrdered );
+				assertEquals( true, res.sourceOrdered );
 			});
 
 			it( title = "duplicate copies the arguments scope without materialising a numeric key", body = function( currentSpec ) {
@@ -169,26 +168,20 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 	}
 
 	private struct function firstLast( a, b, c ) {
-		var firstThrew = false;
-		var lastThrew = false;
-		var firstMessage = "";
+		var first = "";
+		var last = "";
 		try {
-			structKeyFirst( arguments );
+			first = structKeyFirst( arguments );
+			last = structKeyLast( arguments );
 		}
 		catch ( any e ) {
-			firstThrew = true;
-			firstMessage = e.message.contains( "not ordered" ) ? "not ordered" : e.message;
-		}
-		try {
-			structKeyLast( arguments );
-		}
-		catch ( any e ) {
-			lastThrew = true;
+			first = e.message;
+			last = e.message;
 		}
 		return {
-			firstThrew: firstThrew,
-			lastThrew: lastThrew,
-			firstMessage: firstMessage
+			first: first,
+			last: last,
+			keyList: structKeyList( arguments )
 		};
 	}
 

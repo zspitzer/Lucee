@@ -151,9 +151,19 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="struct" {
 					expect( function() { structKeyLast( {} ); } ).toThrow( "expression", "not ordered" );
 				});
 
-				it( title="throws for a scope", body=function( currentSpec ) {
+				it( title="throws for an unordered scope", body=function( currentSpec ) {
 					expect( function() { structKeyFirst( variables ); } ).toThrow( "expression", "not ordered" );
-					expect( function() { structKeyLast( url ); } ).toThrow( "expression", "not ordered" );
+					expect( function() { structKeyLast( variables ); } ).toThrow( "expression", "not ordered" );
+				});
+
+				it( title="an ordered scope throws when empty, then answers from its own order", body=function( currentSpec ) {
+					structClear( url );
+					expect( function() { structKeyFirst( url ); } ).toThrow( "expression", "is empty" );
+					url.a = 1;
+					url.b = 2;
+					assertEquals( "a", structKeyFirst( url ) );
+					assertEquals( "b", structKeyLast( url ) );
+					structClear( url );
 				});
 			});
 

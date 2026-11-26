@@ -120,16 +120,16 @@ public class StructImpl extends StructSupport {
 	}
 
 	public boolean makeSynchronized() {
+		// LinkedHashMap extends HashMap, so the linked map has to be checked first or the HashMap branch swallows it
+		if (map instanceof LinkedHashMap) {
+			map = Collections.synchronizedMap(map);
+			this.type = TYPE_LINKED;
+			return true;
+		}
 		// only HashMap is not sync
 		if (map instanceof HashMap) {
 			if (isEmpty()) map = MapFactory.getConcurrentMap(4); // TODO set initialCapacity from above
 			else map = Collections.synchronizedMap(map);
-			this.type = TYPE_SYNC;
-			return true;
-		}
-		// linked
-		if (map instanceof LinkedHashMap) {
-			map = Collections.synchronizedMap(map);
 			this.type = TYPE_SYNC;
 			return true;
 		}
@@ -155,6 +155,14 @@ public class StructImpl extends StructSupport {
 	@Override
 	public int getType() {
 		return type;
+	}
+
+	/**
+	 * ordered-ness of the backing storage. Reads this instance's own type field, so a scope answers correctly even
+	 * though ScopeSupport overrides getType() to return the scope id.
+	 */
+	public boolean isOrdered() {
+		return type == Struct.TYPE_LINKED || type == TYPE_LINKED_NOT_SYNC;
 	}
 
 	@Override
