@@ -1,15 +1,12 @@
 package lucee.runtime.functions.struct;
 
-import lucee.runtime.Component;
 import lucee.runtime.PageContext;
 import lucee.runtime.exp.FunctionException;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.ext.function.BIF;
 import lucee.runtime.op.Caster;
 import lucee.runtime.type.Struct;
-import lucee.runtime.type.scope.Scope;
-import lucee.runtime.type.util.StructSupport;
-import lucee.runtime.type.wrap.MapAsStruct;
+import lucee.runtime.type.util.StructUtil;
 
 public final class StructIsOrdered extends BIF {
 
@@ -20,11 +17,7 @@ public final class StructIsOrdered extends BIF {
 	}
 
 	public static boolean isOrdered(Struct struct) {
-		// for scopes getType() returns the scope type and for components the type of the internal data
-		if (struct instanceof Scope || struct instanceof Component) return false;
-		if (struct instanceof MapAsStruct) return ((MapAsStruct) struct).isOrdered();
-		if (struct instanceof StructSupport) return ((StructSupport) struct).getType() == Struct.TYPE_LINKED;
-		return false;
+		return StructUtil.isOrdered(struct);
 	}
 
 	@Override

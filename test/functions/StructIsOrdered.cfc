@@ -104,6 +104,35 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="struct" {
 			});
 		});
 
+		describe( "Testcases for scopes and components", function() {
+			it( title="should return true for an arguments scope", body=function( currentSpec ) {
+				expect( scopeFixture( "one", "two", "three" ).ordered ).toBeTrue();
+			});
+
+			it( title="should return true for form, url and cookie scopes", body=function( currentSpec ) {
+				expect( structIsOrdered( url ) ).toBeTrue();
+				expect( structIsOrdered( form ) ).toBeTrue();
+				expect( structIsOrdered( cookie ) ).toBeTrue();
+			});
+
+			it( title="should return false for server and application scopes", body=function( currentSpec ) {
+				expect( structIsOrdered( server ) ).toBeFalse();
+				expect( structIsOrdered( application ) ).toBeFalse();
+			});
+
+			it( title="should return false for a component and its variables scope", body=function( currentSpec ) {
+				expect( structIsOrdered( this ) ).toBeFalse();
+				expect( structIsOrdered( variables ) ).toBeFalse();
+			});
+
+			it( title="structKeyFirst / structKeyLast agree with an ordered scope", body=function( currentSpec ) {
+				var res = scopeFixture( "one", "two", "three" );
+				expect( res.first ).toBe( "a" );
+				expect( res.last ).toBe( "c" );
+				expect( res.keys ).toBe( ["a", "b", "c"] );
+			});
+		});
+
 		describe( "Testcases for isOrdered() - Member Function", function() {
 			it( title="should return true for ordered struct (member)", body=function( currentSpec ) {
 				expect( variables.orderedStruct.isOrdered() ).toBeTrue();
@@ -142,4 +171,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" labels="struct" {
 		});
 
 	}
+
+	private struct function scopeFixture( a, b, c ) {
+		return {
+			ordered: structIsOrdered( arguments ),
+			first: structKeyFirst( arguments ),
+			last: structKeyLast( arguments ),
+			keys: structKeyArray( arguments )
+		};
+	}
+
 }
