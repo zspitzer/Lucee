@@ -1213,17 +1213,9 @@
 		"default": 16
 	},
 	{
-		"sysprop": "lucee.scope.arguments.array",
-		"envvar": "LUCEE_SCOPE_ARGUMENTS_ARRAY",
-		"desc": "Enables array-based storage optimization for the arguments scope (default: true). Uses a lightweight Object[] array for small scopes (1-5 arguments), providing 8-10% performance improvement. Set to false to use HashMap storage instead.",
-		"category": "performance",
-		"type": "boolean",
-		"default": true
-	},
-	{
-		"sysprop": "lucee.scope.local.array",
-		"envvar": "LUCEE_SCOPE_LOCAL_ARRAY",
-		"desc": "Enables array-based storage optimization for the local scope (default: true). Uses a lightweight Object[] array for small scopes (1-5 variables), providing 8-10% performance improvement. Set to false to use HashMap storage instead.",
+		"sysprop": "lucee.scope.kvbackend",
+		"envvar": "LUCEE_SCOPE_KVBACKEND",
+		"desc": "Store the arguments and local scopes in an array-backed key-value holder instead of a map (default: true). Reads stay lock-free, and binding a scope publishes the holder rather than allocating a map. Set to false to fall back to the map-backed scopes.",
 		"category": "performance",
 		"type": "boolean",
 		"default": true
@@ -1231,7 +1223,7 @@
 	{
 		"sysprop": "lucee.scope.local.capacity",
 		"envvar": "LUCEE_SCOPE_LOCAL_CAPACITY",
-		"desc": "Sets the initial capacity (size) for the local scope hashmap",
+		"desc": "Sets the initial capacity (size) for the local scope storage",
 		"category": "performance",
 		"type": "numeric",
 		"default": 16

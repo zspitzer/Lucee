@@ -18,21 +18,18 @@
  */
 package lucee.runtime.type;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 
-import lucee.commons.collection.AccessOrderLimitedSizeMap;
 import lucee.commons.collection.MapFactory;
-import lucee.commons.collection.RefMap;
-import lucee.commons.collection.RefMap.ReferenceType;
 import lucee.commons.io.SystemUtil;
 import lucee.commons.lang.ExceptionUtil;
+import lucee.runtime.op.Caster;
 import lucee.commons.math.MathUtil;
 import lucee.runtime.PageContext;
 import lucee.runtime.config.NullSupportHelper;
@@ -44,7 +41,6 @@ import lucee.runtime.functions.struct.StructNew;
 import lucee.runtime.op.Duplicator;
 import lucee.runtime.op.ThreadLocalDuplication;
 import lucee.runtime.type.it.StringIterator;
-import lucee.runtime.type.util.CollectionUtil;
 import lucee.runtime.type.util.ListUtil;
 import lucee.runtime.type.util.StructSupport;
 import lucee.runtime.type.util.StructUtil;
@@ -58,17 +54,20 @@ public class StructImpl extends StructSupport {
 	public static final int TYPE_LINKED_CASESENSITIVE = 256;
 	public static final int TYPE_CASESENSITIVE = 512;
 	public static final int TYPE_MAX = 1024;
-
+	public static final int TYPE_KV = 2048;
+	public static final int TYPE_KV_LINKED = 4096;
 	public static final int DEFAULT_INITIAL_CAPACITY = 32;
 	public static final Object NULL = new Object();
 
-	private Map<Collection.Key, Object> map;
+	private KVBackend backend;
 	private int type;
 
 	public static final int DEFAULT_TYPE;
+	public static final boolean KV_BACKEND;
 
 	static {
 		DEFAULT_TYPE = StructNew.toType(SystemUtil.getSystemPropOrEnvVar("lucee.struct.type", null), TYPE_SYNC);
+		KV_BACKEND = Caster.toBooleanValue(SystemUtil.getSystemPropOrEnvVar("lucee.scope.kvbackend", "true"), true);
 	}
 
 	/**
@@ -102,38 +101,46 @@ public class StructImpl extends StructSupport {
 	}
 
 	public StructImpl(int type, int initialCapacity, int max) {
-		// if (type == TYPE_UNDEFINED) type = DEFAULT_TYPE;
-		// if (type == TYPE_UNDEFINED) map = new HashMap<Collection.Key, Object>(initialCapacity);
-
-		if (type == TYPE_REGULAR) map = new HashMap<Collection.Key, Object>(initialCapacity);
-		else if (type == TYPE_SYNC) map = MapFactory.getConcurrentMap(initialCapacity);
-		else if (type == TYPE_SOFT) map = Collections.synchronizedMap(new RefMap<Collection.Key, Object>(ReferenceType.SOFT, initialCapacity, 0.75f));
-		else if (type == TYPE_LINKED) map = Collections.synchronizedMap(new LinkedHashMap<Collection.Key, Object>(initialCapacity));
-		else if (type == TYPE_LINKED_NOT_SYNC) map = new LinkedHashMap<Collection.Key, Object>(initialCapacity);
-		else if (type == TYPE_MAX) map = Collections.synchronizedMap(new AccessOrderLimitedSizeMap<Collection.Key, Object>(max, initialCapacity));
-		else if (type == TYPE_WEAKED) map = Collections.synchronizedMap(new WeakHashMap<Collection.Key, Object>(initialCapacity));
-		else {
-			map = new HashMap<Collection.Key, Object>(initialCapacity);
-		}
-		// map = MapFactory.getConcurrentMap(initialCapacity);
+		backend = newBackend(type, initialCapacity);
 		this.type = type;
 	}
 
+	/** The storage the type asks for. A holder never becomes a map until an operation needs one. */
+	private static KVBackend newBackend(int type, int capacity) {
+		if (type == TYPE_KV) {
+			return new HolderBackend( TYPE_KV, capacity );
+		}
+		if (type == TYPE_KV_LINKED) {
+			// the fallback must keep declaration order: positional arguments, structKeyArray() and for-in
+			// all follow it, and a concurrent map would scramble it
+			return new HolderBackend( TYPE_KV_LINKED, capacity );
+		}
+		return new MapBackend(type, capacity);
+	}
+
+	private void writeObject(java.io.ObjectOutputStream out) throws IOException {
+		out.writeInt(type);
+		Key[] keys = keys();
+		out.writeInt(keys.length);
+		for (Key key: keys) {
+			out.writeObject(key);
+			out.writeObject(get(key, null));
+		}
+	}
+
+	private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException {
+		type = in.readInt();
+		int n = in.readInt();
+		backend = newBackend(type, Math.max(DEFAULT_INITIAL_CAPACITY, n));
+		for (int i = 0; i < n; i++) {
+			backend.put((Collection.Key) in.readObject(), in.readObject());
+		}
+	}
+
 	public boolean makeSynchronized() {
-		// LinkedHashMap extends HashMap, so the linked map has to be checked first or the HashMap branch swallows it
-		if (map instanceof LinkedHashMap) {
-			map = Collections.synchronizedMap(map);
-			this.type = TYPE_LINKED;
-			return true;
-		}
-		// only HashMap is not sync
-		if (map instanceof HashMap) {
-			if (isEmpty()) map = MapFactory.getConcurrentMap(4); // TODO set initialCapacity from above
-			else map = Collections.synchronizedMap(map);
-			this.type = TYPE_SYNC;
-			return true;
-		}
-		return false;
+		if (!backend.sync()) return false;
+		this.type = backend.syncType();
+		return true;
 	}
 
 	/**
@@ -157,12 +164,32 @@ public class StructImpl extends StructSupport {
 		return type;
 	}
 
+	/** 0-based positional read, for a scope addressed by argument number. */
+	protected Object getAt(int index) {
+		return backend.getAt(index);
+	}
+
+	/** Same positional read, with the absent marker the caller chooses. */
+	protected Object getAt(int index, Object missing) {
+		Object v = backend.getAt(index);
+		return v == KeyValueHolder.NOT_FOUND ? missing : v;
+	}
+
+	/** The one-way conversion boundary. Only operations that genuinely need a Map call this. */
+	protected Map<Collection.Key, Object> asMap() {
+		return backend.asMap();
+	}
+
+	protected boolean isConverted() {
+		return backend.isConverted();
+	}
+
 	/**
-	 * ordered-ness of the backing storage. Reads this instance's own type field, so a scope answers correctly even
-	 * though ScopeSupport overrides getType() to return the scope id.
+	 * ordered-ness of the backing storage. The backend answers, so a scope reports correctly even though
+	 * ScopeSupport overrides getType() to return the scope id, and the verdict survives a conversion.
 	 */
 	public boolean isOrdered() {
-		return type == Struct.TYPE_LINKED || type == TYPE_LINKED_NOT_SYNC;
+		return backend.ordered();
 	}
 
 	@Override
@@ -175,34 +202,35 @@ public class StructImpl extends StructSupport {
 
 	@Override
 	public Object get(Collection.Key key, Object defaultValue) {
-		Object val = map.getOrDefault(key, CollectionUtil.NULL);
-		if (val == CollectionUtil.NULL) return defaultValue;
+		Object val = backend.get(key);
+		if (val == KeyValueHolder.NOT_FOUND) return defaultValue;
 		if (val == null && !NullSupportHelper.full()) return defaultValue;
 		return val;
 	}
 
 	@Override
 	public Object get(PageContext pc, Collection.Key key, Object defaultValue) {
-		Object val = map.getOrDefault(key, CollectionUtil.NULL);
-		if (val == CollectionUtil.NULL) return defaultValue;
+		Object val = backend.get(key);
+		if (val == KeyValueHolder.NOT_FOUND) return defaultValue;
 		if (val == null && !NullSupportHelper.full(pc)) return defaultValue;
 		return val;
 	}
 
 	public Object g(Collection.Key key, Object defaultValue) {
-		return map.getOrDefault(key, defaultValue);
+		Object val = backend.get(key);
+		return val == KeyValueHolder.NOT_FOUND ? defaultValue : val;
 	}
 
 	public Object g(Collection.Key key) throws PageException {
-		Object res = map.getOrDefault(key, NULL);
-		if (res != NULL) return res;
+		Object res = backend.get(key);
+		if (res != KeyValueHolder.NOT_FOUND) return res;
 		throw StructSupport.invalidKey(null, this, key, null);
 	}
 
 	@Override
 	public Object get(Collection.Key key) throws PageException {
-		Object res = map.getOrDefault(key, NULL);
-		if (res == NULL) throw StructSupport.invalidKey(null, this, key, null);
+		Object res = backend.get(key);
+		if (res == KeyValueHolder.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
 		if (res == null && !NullSupportHelper.full()) {
 			throw StructSupport.invalidKey(null, this, key, null);
 		}
@@ -211,8 +239,8 @@ public class StructImpl extends StructSupport {
 
 	@Override
 	public Object get(PageContext pc, Key key) throws PageException {
-		Object res = map.getOrDefault(key, NULL);
-		if (res == NULL) throw StructSupport.invalidKey(null, this, key, null);
+		Object res = backend.get(key);
+		if (res == KeyValueHolder.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
 		if (res == null && !NullSupportHelper.full(pc)) {
 			throw StructSupport.invalidKey(null, this, key, null);
 		}
@@ -221,43 +249,37 @@ public class StructImpl extends StructSupport {
 
 	@Override
 	public Object set(Collection.Key key, Object value) throws PageException {
-		map.put(key, value);
+		backend.put(key, value);
 		return value;
 	}
 
 	@Override
 	public Object setEL(Collection.Key key, Object value) {
-		map.put(key, value);
+		backend.put(key, value);
 		return value;
 	}
 
 	@Override
 	public int size() {
-		return map.size();
+		return backend.size();
 	}
 
 	@Override
 	public Collection.Key[] keys() {
 		try {
-			return map.keySet().toArray(new Key[map.size()]);
+			return backend.keys();
 		}
 		catch (Throwable t) {
 			ExceptionUtil.rethrowIfNecessary(t);
-			Map<Key, Object> old = map;
-			try {
-				map = Collections.synchronizedMap(map);
-				Set<Key> set = map.keySet();
-				Collection.Key[] keys = new Collection.Key[set.size()];
-				Iterator<Key> it = set.iterator();
-				int count = 0;
-				while (it.hasNext() && keys.length > count) {
-					keys[count++] = KeyImpl.toKey(it.next(), null);
-				}
-				return keys;
+			Map<Key, Object> snapshot = backend.asMap();
+			Set<Key> set = snapshot.keySet();
+			Collection.Key[] keys = new Collection.Key[set.size()];
+			Iterator<Key> it = set.iterator();
+			int count = 0;
+			while (it.hasNext() && keys.length > count) {
+				keys[count++] = KeyImpl.toKey(it.next(), null);
 			}
-			finally {
-				map = old;
-			}
+			return keys;
 		}
 	}
 
@@ -267,10 +289,7 @@ public class StructImpl extends StructSupport {
 	 * @return the first key or null if the struct is empty
 	 */
 	public Collection.Key getFirstKey() {
-		synchronized (map) {
-			Iterator<Key> it = map.keySet().iterator();
-			return it.hasNext() ? it.next() : null;
-		}
+		return backend.firstKey();
 	}
 
 	/**
@@ -279,42 +298,34 @@ public class StructImpl extends StructSupport {
 	 * @return the last key or null if the struct is empty
 	 */
 	public Collection.Key getLastKey() {
-		synchronized (map) {
-			Key last = null;
-			for (Iterator<Key> it = map.keySet().iterator(); it.hasNext();) {
-				last = it.next();
-			}
-			return last;
-		}
+		return backend.lastKey();
 	}
 
 	@Override
 	public Object remove(Collection.Key key) throws PageException {
-		if (!map.containsKey(key)) throw new ExpressionException("can't remove key [" + key + "] from struct, key does not exist");
-
-		Object res = map.remove(key);
+		Object res = backend.remove(key);
+		if (res == KeyValueHolder.NOT_FOUND) throw new ExpressionException("can't remove key [" + key + "] from struct, key does not exist");
 		if (res != null || NullSupportHelper.full()) return res;
 		throw new ExpressionException("can't remove key [" + key + "] from struct, key value is [null] what is equal do not existing in case full null support is not enabled");
-
 	}
 
 	@Override
 	public Object removeEL(Collection.Key key) {
-		return map.remove(key);
+		Object res = backend.remove(key);
+		return res == KeyValueHolder.NOT_FOUND ? null : res;
 	}
 
 	@Override
 	public Object remove(Collection.Key key, Object defaultValue) {
-		if (!map.containsKey(key)) return defaultValue;
-
-		Object res = map.remove(key);
+		Object res = backend.remove(key);
+		if (res == KeyValueHolder.NOT_FOUND) return defaultValue;
 		if (res != null || NullSupportHelper.full()) return res;
 		return defaultValue;
 	}
 
 	@Override
 	public void clear() {
-		map.clear();
+		backend.clear();
 	}
 
 	@Override
@@ -347,7 +358,7 @@ public class StructImpl extends StructSupport {
 
 	@Override
 	public Iterator<Collection.Key> keyIterator() {
-		return map.keySet().iterator();
+		return backend.keyIterator();
 	}
 
 	@Override
@@ -357,37 +368,37 @@ public class StructImpl extends StructSupport {
 
 	@Override
 	public Iterator<Entry<Key, Object>> entryIterator() {
-		return this.map.entrySet().iterator();
+		return backend.entryIterator();
 	}
 
 	@Override
 	public Iterator<Object> valueIterator() {
-		return map.values().iterator();
+		return backend.valueIterator();
 	}
 
 	@Override
 	public boolean containsKey(Collection.Key key) {
-		return map.containsKey(key);
+		return backend.containsKey(key);
 	}
 
 	@Override
 	public boolean containsKey(PageContext pc, Collection.Key key) {
-		return map.containsKey(key);
+		return backend.containsKey(key);
 	}
 
 	@Override
 	public boolean containsValue(Object value) {
-		return map.containsValue(value);
+		return backend.asMap().containsValue(value);
 	}
 
 	@Override
 	public java.util.Collection<Object> values() {
-		return map.values();
+		return backend.asMap().values();
 	}
 
 	@Override
 	public int hashCode() {
-		return map.hashCode();
+		return backend.asMap().hashCode();
 	}
 
 	@Override
