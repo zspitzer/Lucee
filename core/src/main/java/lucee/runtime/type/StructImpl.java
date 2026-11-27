@@ -88,6 +88,11 @@ public class StructImpl extends StructSupport {
 		this(type, DEFAULT_INITIAL_CAPACITY);
 	}
 
+	/** SPIKE ONLY: kind names the holder in HolderEvent, so capacity sites can be attributed per scope. */
+	protected StructImpl(int type, String kind) {
+		this(type, DEFAULT_INITIAL_CAPACITY, kind);
+	}
+
 	/**
 	 * This implementation spares its clients from the unspecified, generally chaotic ordering provided
 	 * by normally Struct , without incurring the increased cost associated with TreeMap. It can be used
@@ -101,19 +106,28 @@ public class StructImpl extends StructSupport {
 	}
 
 	public StructImpl(int type, int initialCapacity, int max) {
-		backend = newBackend(type, initialCapacity);
+		this(type, initialCapacity, null);
+	}
+
+	/** SPIKE ONLY: kind names the holder in HolderEvent, so capacity sites can be attributed per scope. */
+	protected StructImpl(int type, int initialCapacity, String kind) {
+		backend = newBackend(type, initialCapacity, kind);
 		this.type = type;
 	}
 
 	/** The storage the type asks for. A holder never becomes a map until an operation needs one. */
 	private static KVBackend newBackend(int type, int capacity) {
+		return newBackend(type, capacity, null);
+	}
+
+	private static KVBackend newBackend(int type, int capacity, String kind) {
 		if (type == TYPE_KV) {
-			return new HolderBackend( TYPE_KV, capacity );
+			return new HolderBackend( TYPE_KV, capacity, kind );
 		}
 		if (type == TYPE_KV_LINKED) {
 			// the fallback must keep declaration order: positional arguments, structKeyArray() and for-in
 			// all follow it, and a concurrent map would scramble it
-			return new HolderBackend( TYPE_KV_LINKED, capacity );
+			return new HolderBackend( TYPE_KV_LINKED, capacity, kind );
 		}
 		return new MapBackend(type, capacity);
 	}

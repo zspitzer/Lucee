@@ -54,4 +54,7 @@ interface KVBackend {
 	boolean ordered();
 
 	boolean isConverted();
+
+	/** SPIKE ONLY: the owning scope or struct name, for attributing holder capacity sites. */
+	default void setKind( String kind ) {}
 }

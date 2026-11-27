@@ -3,6 +3,8 @@ package lucee.runtime.type;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.locks.ReentrantLock;
+import lucee.runtime.jfr.HolderUtil;
+
 
 
 /**
@@ -67,16 +69,30 @@ final class KeyValueHolder {
 	private volatile ReentrantLock lock;
 	// Growth floor: a presized holder doubles from its own capacity, a lazy one gets 8 slots on its first put.
 	private final int floor;
+	// SPIKE ONLY: the scope or struct name, so capacity sites can be attributed to arguments vs locals.
+	private String kind;
 
 	KeyValueHolder( int capacity ) {
+		this( capacity, null );
+	}
+
+	KeyValueHolder( int capacity, String kind ) {
+		this.kind = kind;
 		this.floor = (capacity > 0) ? capacity : 8;
 		h = new Holder( new Object[capacity * 2], new long[capacity], 0, 0, null );
+		HolderUtil.scan( kind, "init", capacity, -1, 0, floor, false );
 	}
 
 	/** {@code setBind(true)}. The volatile write is the release that publishes plain stores made before it. */
 	void publish() {
 		VarHandle.releaseFence();
 		published = true;
+		HolderUtil.scan( kind, "publish", h.hashes.length, -1, h.count, floor, true );
+	}
+
+	/** SPIKE ONLY: set by the owning scope or struct, read by every capacity site. */
+	void setKind( String kind ) {
+		this.kind = kind;
 	}
 
 	boolean isPublished() {
@@ -380,6 +396,7 @@ final class KeyValueHolder {
 
 	/** Growth of a bound holder: the new pair carries the appended entry, released before {@code count}. */
 	private void growBound( Holder x, int n, Collection.Key key, long targetHash, Object value ) {
+		HolderUtil.scan( kind, "growBound", x.hashes.length, Math.max( n * 2, floor ), n, floor, published );
 		resize( Math.max( n * 2, floor ), n, 0, null );
 		Holder y = h;
 		long[] hs = y.hashes;
@@ -493,17 +510,21 @@ final class KeyValueHolder {
 		long[] nh = new long[Math.max( capacity, n )];
 		System.arraycopy( x.data, 0, nd, 0, n * 2 );
 		System.arraycopy( x.hashes, 0, nh, 0, n );
-		return new KeyValueHolder( nd, nh, n );
+		KeyValueHolder copy = new KeyValueHolder( nd, nh, n );
+		copy.kind = kind;
+		return copy;
 	}
 
 	private KeyValueHolder( Object[] data, long[] hashes, int count ) {
 		this.floor = hashes.length;
 		h = new Holder( data, hashes, count, 0, null );
+		HolderUtil.scan( kind, "convert", hashes.length, -1, count, floor, false );
 	}
 
 	/** Pool release. Only unbound scopes reach the pool, so {@code published} is cleared here too. */
 	void reset() {
 		Holder x = h;
+		HolderUtil.scan( kind, "reset", x.hashes.length, -1, x.count, floor, published );
 		for ( int i = 0; i < x.count; i++ ) {
 			x.hashes[i] = 0L;
 			x.data[i * 2] = null;
@@ -520,8 +541,9 @@ final class KeyValueHolder {
 
 	/** Raise the capacity to at least {@code cap}. The only place capacity grows outside a put. */
 	void ensureCapacity( int cap ) {
-		if ( cap <= h.hashes.length ) return;
 		Holder x = h;
+		HolderUtil.scan( kind, "ensureCapacity", x.hashes.length, cap, x.count, floor, published );
+		if ( cap <= x.hashes.length ) return;
 		resize( Math.max( cap, x.hashes.length * 2 ), x.count, x.epoch, x.map );
 	}
 
@@ -531,6 +553,7 @@ final class KeyValueHolder {
 	}
 
 	private void grow( int n ) {
+		HolderUtil.scan( kind, "grow", h.hashes.length, Math.max( n * 2, floor ), n, floor, published );
 		resize( Math.max( n * 2, floor ), n, 0, null );
 	}
 
@@ -541,6 +564,7 @@ final class KeyValueHolder {
 	 */
 	private void resize( int newCap, int count, int epoch, Object map ) {
 		Holder x = h;
+		HolderUtil.scan( kind, "resize", x.hashes.length, newCap, count, floor, published );
 		Object[] nd = new Object[newCap * 2];
 		long[] nh = new long[newCap];
 		System.arraycopy( x.data, 0, nd, 0, count * 2 );
@@ -662,6 +686,7 @@ final class KeyValueHolder {
 		}
 		holds = 1;
 		viaLock = true;
+		HolderUtil.scan( kind, "slowLock", h.hashes.length, -1, h.count, floor, true );
 	}
 
 	void unlock() {

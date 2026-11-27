@@ -20,9 +20,18 @@ final class HolderBackend implements KVBackend {
 	private final boolean ordered;
 
 	HolderBackend( int type, int capacity ) {
-		this.holder = new KeyValueHolder( capacity );
+		this( type, capacity, null );
+	}
+
+	HolderBackend( int type, int capacity, String kind ) {
+		this.holder = new KeyValueHolder( capacity, kind );
 		this.type = type;
 		this.ordered = type == StructImpl.TYPE_KV_LINKED;
+	}
+
+	/** SPIKE ONLY: forward the owning scope or struct name to the holder's capacity sites. */
+	public void setKind( String kind ) {
+		holder.setKind( kind );
 	}
 
 	HolderBackend( KeyValueHolder holder, int type ) {

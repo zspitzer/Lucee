@@ -49,6 +49,8 @@ import lucee.commons.io.res.util.ResourceUtil;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.commons.lang.StringUtil;
 import lucee.loader.engine.CFMLEngine;
+import lucee.runtime.jfr.ScopePoolUtil;
+
 import lucee.runtime.config.ConfigServer;
 import lucee.runtime.config.ConfigServerImpl;
 import lucee.runtime.config.ConfigWeb;
@@ -70,6 +72,7 @@ import lucee.runtime.type.Struct;
 import lucee.runtime.type.StructImpl;
 import lucee.runtime.type.dt.DateTimeImpl;
 import lucee.runtime.type.scope.LocalNotSupportedScope;
+import lucee.runtime.type.scope.ScopeFactory;
 import lucee.runtime.type.scope.ScopeContext;
 import lucee.runtime.type.util.ArrayUtil;
 import lucee.runtime.type.util.KeyConstants;
@@ -246,6 +249,8 @@ public final class CFMLFactoryImpl extends CFMLFactory {
 
 		PageContextImpl pc = createNew ? null : pcs.poll();
 		if (pc != null) pcsSize.decrementAndGet();
+		ScopePoolUtil.scan( "pcBorrow", "pc", pc != null, pcsSize.get(), PC_POOL_MAX_SIZE, -1, -1 );
+
 		if (pc == null) pc = new PageContextImpl(scopeContext, config, servlet, tmplPC, ignoreScopes);
 
 		if (timeout > 0) pc.setRequestTimeout(timeout);
@@ -327,10 +332,21 @@ public final class CFMLFactoryImpl extends CFMLFactory {
 		}
 		else if (unregisterFromThread) ThreadLocalPageContext.release();
 
-		if (pcsSize.get() < PC_POOL_MAX_SIZE && ((PageContextImpl) pc).getTimeoutStackTrace() == null && reuse) {
+		int reject = 0;
+		if ( pcsSize.get() >= PC_POOL_MAX_SIZE ) reject = 2;
+		else if ( ((PageContextImpl) pc).getTimeoutStackTrace() != null ) reject = 3;
+		else if ( !reuse ) reject = 4;
+		ScopePoolUtil.scan( "pcRelease", "pc", reject == 0, pcsSize.get(), PC_POOL_MAX_SIZE, -1, reject );
+		if ( reject != 0 ) {
+			ScopeFactory sf = ((PageContextImpl) pc).getScopeFactory();
+			ScopePoolUtil.scan( "discard", "arg", false, sf.argPoolSize(), sf.argPoolCap(), -1, reject );
+			ScopePoolUtil.scan( "discard", "local", false, sf.localPoolSize(), sf.localPoolCap(), -1, reject );
+		}
+		if (reject == 0) {
 			pcs.push((PageContextImpl) pc);
 			pcsSize.incrementAndGet();
 		}
+
 
 		if (runningPcs.size() > MAX_SIZE) clean(runningPcs);
 		if (runningChildPcs.size() > MAX_SIZE) clean(runningChildPcs);

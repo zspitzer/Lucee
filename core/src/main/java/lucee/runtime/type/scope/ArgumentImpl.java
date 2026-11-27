@@ -66,6 +66,8 @@ public final class ArgumentImpl extends ScopeSupport implements Argument, ArrayP
 	private boolean bind;
 	private Set functionArgumentNames;
 	private static int argumentInitialCapacity;
+	// Floor for a hinted argument scope. Growth doubles from the floor, so 8 absorbs the average scope.
+	private static final int ARGUMENT_MIN_CAPACITY = 8;
 
 	// Lightweight storage for common case - simple Object[] array
 
@@ -86,9 +88,11 @@ public final class ArgumentImpl extends ScopeSupport implements Argument, ArrayP
 	 */
 	public ArgumentImpl( int sizeHint ) {
 		// declaration order is load-bearing here: positional arguments, structKeyArray() and for-in all follow it
+		// the hint alone under-sizes: CFML adds keys beyond the declaration (argumentCollection, dynamic sets),
+		// so presize with slack to the next power of two and let growth double from the floor
 		super("arguments", SCOPE_ARGUMENTS,
 				StructImpl.KV_BACKEND ? StructImpl.TYPE_KV_LINKED : StructImpl.TYPE_LINKED_NOT_SYNC,
-				(sizeHint < 0) ? argumentInitialCapacity : sizeHint);
+				(sizeHint < 0) ? argumentInitialCapacity : Math.max( ARGUMENT_MIN_CAPACITY, Integer.highestOneBit( sizeHint + 7 ) << 1 ));
 	}
 
 	@Override

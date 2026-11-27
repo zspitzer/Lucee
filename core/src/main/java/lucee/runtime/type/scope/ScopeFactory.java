@@ -24,6 +24,8 @@ import lucee.commons.io.SystemUtil;
 import lucee.runtime.PageContext;
 import lucee.runtime.op.Caster;
 
+import lucee.runtime.jfr.ScopePoolUtil;
+
 /**
  * creates Local and Argument scopes and recyle it.
  * Per-PageContext instance; pools are single-threaded by design (PC owns one request thread at a time).
@@ -44,6 +46,23 @@ public final class ScopeFactory {
 	private LocalImpl[] localPool;
 	private int localPoolTop = -1;
 
+	/** SPIKE ONLY: what a PageContext carries out of the pool when it is not recycled. */
+	public int argPoolSize() {
+		return argPoolTop + 1;
+	}
+
+	public int argPoolCap() {
+		return argPool == null ? 0 : argPool.length;
+	}
+
+	public int localPoolSize() {
+		return localPoolTop + 1;
+	}
+
+	public int localPoolCap() {
+		return localPool == null ? 0 : localPool.length;
+	}
+
 	/**
 	 * @return returns an Argument scope
 	 */
@@ -55,41 +74,65 @@ public final class ScopeFactory {
 	 * @param sizeHint the declared argument count, -1 to fall back to the configured capacity
 	 */
 	public Argument getArgumentInstance( int sizeHint ) {
-		if ( argPoolTop < 0 ) return new ArgumentImpl( sizeHint );
+		if ( argPoolTop < 0 ) {
+			ScopePoolUtil.scan( "borrow", "arg", false, 0, argPool == null ? 0 : argPool.length, sizeHint, -1 );
+			return new ArgumentImpl( sizeHint );
+		}
 		ArgumentImpl arg = (ArgumentImpl) argPool[ argPoolTop-- ];
 		arg.ensureCapacity( sizeHint );
+		ScopePoolUtil.scan( "borrow", "arg", true, argPoolTop + 1, argPool.length, sizeHint, -1 );
 		return arg;
 	}
+
 
 	/**
 	 * @return retruns a Local Instance
 	 */
 	public LocalImpl getLocalInstance() {
-		return (localPoolTop < 0) ? new LocalImpl() : localPool[localPoolTop--];
+		if ( localPoolTop < 0 ) {
+			ScopePoolUtil.scan( "borrow", "local", false, 0, localPool == null ? 0 : localPool.length, -1, -1 );
+			return new LocalImpl();
+		}
+		LocalImpl local = localPool[ localPoolTop-- ];
+		ScopePoolUtil.scan( "borrow", "local", true, localPoolTop + 1, localPool.length, -1, -1 );
+		return local;
 	}
+
 
 	/**
 	 * @param argument recycle an Argument scope for reuse
 	 */
 	public void recycle(PageContext pc, Argument argument) {
 		// isBind first: cheap field read, short-circuits captured-by-closure scopes (LDEV-3210)
-		if (argument.isBind() || argPoolTop + 1 >= MAX_SIZE) return;
+		if ( argument.isBind() || argPoolTop + 1 >= MAX_SIZE ) {
+			ScopePoolUtil.scan( "recycle", "arg", false, argPoolTop + 1, argPool == null ? 0 : argPool.length, -1, argument.isBind() ? 1 : 2 );
+			return;
+		}
 		argument.release(pc);
+
 		if (argPool == null) argPool = new Argument[INITIAL_SIZE];
 		else if (argPoolTop + 1 >= argPool.length) argPool = Arrays.copyOf(argPool, Math.min(argPool.length * 2, MAX_SIZE));
 		argPool[++argPoolTop] = argument;
+		ScopePoolUtil.scan( "recycle", "arg", true, argPoolTop + 1, argPool.length, -1, 0 );
 	}
+
 
 	/**
 	 * @param local recycle a Local scope for reuse
 	 */
 	public void recycle(PageContext pc, LocalImpl local) {
-		if (local.isBind() || localPoolTop + 1 >= MAX_SIZE) return;
+		if ( local.isBind() || localPoolTop + 1 >= MAX_SIZE ) {
+			ScopePoolUtil.scan( "recycle", "local", false, localPoolTop + 1, localPool == null ? 0 : localPool.length, -1, local.isBind() ? 1 : 2 );
+			return;
+		}
 		local.release(pc);
+
 		if (localPool == null) localPool = new LocalImpl[INITIAL_SIZE];
 		else if (localPoolTop + 1 >= localPool.length) localPool = Arrays.copyOf(localPool, Math.min(localPool.length * 2, MAX_SIZE));
 		localPool[++localPoolTop] = local;
+		ScopePoolUtil.scan( "recycle", "local", true, localPoolTop + 1, localPool.length, -1, 0 );
 	}
+
 
 	/**
 	 * cast an int scope definition to a string definition

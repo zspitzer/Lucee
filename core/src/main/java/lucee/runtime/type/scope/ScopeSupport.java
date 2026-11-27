@@ -73,14 +73,14 @@ public abstract class ScopeSupport extends StructImpl implements Scope {
 	 * @param mapType mean that the struct has predictable iteration order this make the input order fix
 	 */
 	public ScopeSupport(String name, int type, int mapType) {
-		super(mapType);
+		super(mapType, name);
 		this.name = name;
 		this.type = type;
 		id = ++_id;
 	}
 
 	public ScopeSupport(String name, int type, int mapType, int initalCapacity) {
-		super(mapType, initalCapacity);
+		super(mapType, initalCapacity, name);
 		this.name = name;
 		this.type = type;
 		id = ++_id;
