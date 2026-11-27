@@ -31,6 +31,9 @@ interface KVBackend {
 	Key lastKey();
 	void clear();
 
+	/** Raise the backing capacity to at least {@code capacity}. A no-op on the map backend. */
+	void ensureCapacity( int capacity );
+
 	Iterator<Key> keyIterator();
 
 	Iterator<Map.Entry<Key, Object>> entryIterator();

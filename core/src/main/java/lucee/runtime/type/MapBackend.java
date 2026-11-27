@@ -101,6 +101,11 @@ final class MapBackend implements KVBackend {
 		map.clear();
 	}
 
+	@Override
+	public void ensureCapacity( int capacity ) {
+		// HashMap sizes its table on put by the load factor; nothing to pre-size.
+	}
+
 	public Iterator<Key> keyIterator() {
 		return map.keySet().iterator();
 	}

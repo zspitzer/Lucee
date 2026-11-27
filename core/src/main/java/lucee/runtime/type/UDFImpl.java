@@ -311,7 +311,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	private Object _callCachedWithin(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 
-		Argument newArgs = pci.getScopeFactory().getArgumentInstance();
+		Argument newArgs = pci.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, values == null ? 0 : values.size() ) );
 		if (args != null) defineArguments(pci, getFunctionArguments(), args, newArgs);
 		else defineArguments(pci, getFunctionArguments(), values, newArgs);
 
@@ -429,7 +429,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	private Object _call(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, Argument newArgs) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 		boolean existingNewArgs = newArgs != null;
-		if (!existingNewArgs) newArgs = pci.getScopeFactory().getArgumentInstance();
+		if (!existingNewArgs) newArgs = pci.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, values == null ? 0 : values.size() ) );
 		newArgs.setFunctionArgumentNames(properties.getArgumentsSet());
 		LocalImpl newLocal = pci.getScopeFactory().getLocalInstance();
 
@@ -770,7 +770,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		// build the id from the same argument scope a cached call uses, otherwise cachedWithinFlush/cachedWithinId miss
 		PageContextImpl pc = (PageContextImpl) ThreadLocalPageContext.get();
 		if (pc != null) {
-			Argument newArgs = pc.getScopeFactory().getArgumentInstance();
+			Argument newArgs = pc.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, arguments instanceof Struct ? arguments.size() : 0 ) );
 			try {
 				if (arguments instanceof Struct) {
 					defineArguments(pc, getFunctionArguments(), (Struct) Duplicator.duplicate(arguments, false), newArgs);

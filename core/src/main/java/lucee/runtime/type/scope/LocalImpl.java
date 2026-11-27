@@ -36,7 +36,7 @@ public final class LocalImpl extends ScopeSupport implements Scope, Local {
 	private static int localInitialCapacity;
 
 	static {
-		localInitialCapacity = Caster.toIntValue(SystemUtil.getSystemPropOrEnvVar("lucee.scope.local.capacity", "16"), 16);
+		localInitialCapacity = Caster.toIntValue(SystemUtil.getSystemPropOrEnvVar("lucee.scope.local.capacity", "8"), 8);
 	}
 
 	public LocalImpl() {

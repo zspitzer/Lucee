@@ -18,20 +18,17 @@ final class HolderBackend implements KVBackend {
 	private final KeyValueHolder holder;
 	private final int type;
 	private final boolean ordered;
-	private final int capacity;
 
 	HolderBackend( int type, int capacity ) {
 		this.holder = new KeyValueHolder( capacity );
 		this.type = type;
 		this.ordered = type == StructImpl.TYPE_KV_LINKED;
-		this.capacity = Math.max( 16, capacity );
 	}
 
-	HolderBackend( KeyValueHolder holder, int type, int capacity ) {
+	HolderBackend( KeyValueHolder holder, int type ) {
 		this.holder = holder;
 		this.type = type;
 		this.ordered = type == StructImpl.TYPE_KV_LINKED;
-		this.capacity = Math.max( 16, capacity );
 	}
 
 	/** A published holder keeps its own verdict; publication changes nothing about ordering. */
@@ -103,7 +100,12 @@ final class HolderBackend implements KVBackend {
 			map().clear();
 			return;
 		}
-		holder.reset( 4 );
+		holder.reset();
+	}
+
+	@Override
+	public void ensureCapacity( int capacity ) {
+		holder.ensureCapacity( capacity );
 	}
 
 	public Iterator<Key> keyIterator() {
@@ -143,8 +145,9 @@ final class HolderBackend implements KVBackend {
 	}
 	/** The map a converted holder delegates to: declaration order for the ordered type, concurrency otherwise. */
 	private Map<Key, Object> newMap() {
-		if ( ordered ) return Collections.synchronizedMap( new LinkedHashMap<Key, Object>( capacity ) );
-		return MapFactory.getConcurrentMap( capacity );
+		int cap = Math.max( 16, holder.capacity() );
+		if ( ordered ) return Collections.synchronizedMap( new LinkedHashMap<Key, Object>( cap ) );
+		return MapFactory.getConcurrentMap( cap );
 	}
 
 	public boolean sync() {
@@ -164,7 +167,7 @@ final class HolderBackend implements KVBackend {
 	KVBackend copy() {
 		KeyValueHolder copy = holder.copyTo( holder.size() );
 		if ( copy == null ) return new MapBackend( asMap(), ordered );
-		return new HolderBackend( copy, type, capacity );
+		return new HolderBackend( copy, type );
 	}
 
 	/** One validated point read per step, so a compaction mid-walk continues rather than throwing. */
@@ -202,30 +205,34 @@ final class HolderBackend implements KVBackend {
 		}
 	}
 
+	/** One validated read per step, and one {@code Entry} reused across the walk. */
 	private final class LiveEntryIterator implements Iterator<Map.Entry<Key, Object>> {
 		private int index;
+		private final Object[] out = new Object[ 2 ];
+		private final Entry entry = new Entry();
+		private boolean peeked;
 
 		@Override
 		public boolean hasNext() {
-			return holder.getAtKey( index ) != KeyValueHolder.NOT_FOUND;
+			if ( !peeked ) peeked = holder.getAtPair( index, out );
+			return peeked;
 		}
 
 		@Override
 		public Map.Entry<Key, Object> next() {
-			// both slots come from one validated index, so a shifted key never pairs an unshifted value
-			Key key = (Key) holder.getAtKey( index );
-			if ( key == KeyValueHolder.NOT_FOUND ) throw new NoSuchElementException();
-			Object value = holder.getAt( index );
+			if ( !peeked && !holder.getAtPair( index, out ) ) throw new NoSuchElementException();
+			entry.set( (Key) out[ 0 ], out[ 1 ] );
+			peeked = false;
 			index++;
-			return new Entry( key, value );
+			return entry;
 		}
 	}
 
 	private static final class Entry implements Map.Entry<Key, Object> {
-		private final Key key;
+		private Key key;
 		private Object value;
 
-		Entry( Key key, Object value ) {
+		void set( Key key, Object value ) {
 			this.key = key;
 			this.value = value;
 		}

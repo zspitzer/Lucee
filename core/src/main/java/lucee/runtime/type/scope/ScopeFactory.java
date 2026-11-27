@@ -48,7 +48,17 @@ public final class ScopeFactory {
 	 * @return returns an Argument scope
 	 */
 	public Argument getArgumentInstance() {
-		return (argPoolTop < 0) ? new ArgumentImpl() : argPool[argPoolTop--];
+		return getArgumentInstance( -1 );
+	}
+
+	/**
+	 * @param sizeHint the declared argument count, -1 to fall back to the configured capacity
+	 */
+	public Argument getArgumentInstance( int sizeHint ) {
+		if ( argPoolTop < 0 ) return new ArgumentImpl( sizeHint );
+		ArgumentImpl arg = (ArgumentImpl) argPool[ argPoolTop-- ];
+		arg.ensureCapacity( sizeHint );
+		return arg;
 	}
 
 	/**
