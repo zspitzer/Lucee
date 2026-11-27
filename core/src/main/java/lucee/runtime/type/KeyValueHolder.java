@@ -23,8 +23,9 @@ final class KeyValueHolder {
 	static final Object NOT_FOUND = new Object();
 
 	static final class Holder {
-		final Object[] data;			// pairs at [0, count*2), contiguous
-		final long[] hashes;			// parallel 64-bit hashes at [0, count), contiguous
+		// mutable while unpublished: a request-local holder grows into the same snapshot, a published one is replaced
+		Object[] data;
+		long[] hashes;
 		final Object map;				// null until converted
 		volatile int count;
 		volatile int epoch;				// even = stable, odd = a write is in flight
@@ -64,8 +65,11 @@ final class KeyValueHolder {
 	private volatile int holds;
 	private volatile boolean viaLock;
 	private volatile ReentrantLock lock;
+	// Growth floor: a presized holder doubles from its own capacity, a lazy one gets 8 slots on its first put.
+	private final int floor;
 
 	KeyValueHolder( int capacity ) {
+		this.floor = (capacity > 0) ? capacity : 8;
 		h = new Holder( new Object[capacity * 2], new long[capacity], 0, 0, null );
 	}
 
@@ -230,6 +234,46 @@ final class KeyValueHolder {
 		return keyUnderLock( index );
 	}
 
+	/**
+	 * One validated read for both slots of {@code index}: fills {@code out} with key and value and returns
+	 * false when the index is past {@code count}. A shifted key never pairs an unshifted value.
+	 */
+	boolean getAtPair( int index, Object[] out ) {
+		Holder x = h;
+		if ( x.map != null ) return false;
+		if ( index < 0 ) return false;
+		if ( !published ) {
+			if ( index >= x.count ) return false;
+			out[ 0 ] = x.data[ index * 2 ];
+			out[ 1 ] = x.data[ index * 2 + 1 ];
+			return true;
+		}
+		for ( int spin = 0; spin < 64; spin++ ) {
+			x = h;
+			if ( x.map != null ) return false;
+			int e = x.epoch;
+			if ( ( e & 1 ) != 0 ) {
+				Thread.onSpinWait();
+				continue;
+			}
+			int n = x.count;
+			if ( index >= n ) {
+				if ( h == x && x.epoch == e ) return false;
+				continue;
+			}
+			Object[] d = x.data;
+			Object key = ELEMENT.getAcquire( d, index * 2 );
+			Object value = ELEMENT.getAcquire( d, index * 2 + 1 );
+			VarHandle.acquireFence();
+			if ( h == x && x.epoch == e ) {
+				out[ 0 ] = key;
+				out[ 1 ] = value;
+				return true;
+			}
+		}
+		return pairUnderLock( index, out );
+	}
+
 	Object map() {
 		return h.map;
 	}
@@ -334,17 +378,16 @@ final class KeyValueHolder {
 		return false;
 	}
 
-	/** Growth publishes a NEW holder carrying the new pair: one volatile write, no odd-epoch window, and the old arrays stay frozen for anyone already scanning them. */
+	/** Growth of a bound holder: the new pair carries the appended entry, released before {@code count}. */
 	private void growBound( Holder x, int n, Collection.Key key, long targetHash, Object value ) {
-		int newCap = Math.max( n * 2, 16 );
-		Object[] nd = new Object[newCap * 2];
-		long[] nh = new long[newCap];
-		System.arraycopy( x.data, 0, nd, 0, n * 2 );
-		System.arraycopy( x.hashes, 0, nh, 0, n );
-		nh[n] = targetHash;
-		nd[n * 2] = key;
-		nd[n * 2 + 1] = value;
-		h = new Holder( nd, nh, n + 1, 0, null );
+		resize( Math.max( n * 2, floor ), n, 0, null );
+		Holder y = h;
+		long[] hs = y.hashes;
+		Object[] d = y.data;
+		hs[n] = targetHash;
+		ELEMENT.setRelease( d, n * 2, key );
+		ELEMENT.setRelease( d, n * 2 + 1, value );
+		COUNT.setRelease( y, n + 1 );
 	}
 
 	/** @return true when the caller must delegate to the map instead */
@@ -454,11 +497,12 @@ final class KeyValueHolder {
 	}
 
 	private KeyValueHolder( Object[] data, long[] hashes, int count ) {
+		this.floor = hashes.length;
 		h = new Holder( data, hashes, count, 0, null );
 	}
 
 	/** Pool release. Only unbound scopes reach the pool, so {@code published} is cleared here too. */
-	void reset( int capacity ) {
+	void reset() {
 		Holder x = h;
 		for ( int i = 0; i < x.count; i++ ) {
 			x.hashes[i] = 0L;
@@ -472,16 +516,42 @@ final class KeyValueHolder {
 		holds = 0;
 		viaLock = false;
 		lock = null;
-		if ( x.hashes.length < capacity ) h = new Holder( new Object[capacity * 2], new long[capacity], 0, 0, null );
+	}
+
+	/** Raise the capacity to at least {@code cap}. The only place capacity grows outside a put. */
+	void ensureCapacity( int cap ) {
+		if ( cap <= h.hashes.length ) return;
+		Holder x = h;
+		resize( Math.max( cap, x.hashes.length * 2 ), x.count, x.epoch, x.map );
+	}
+
+	/** Slots currently available; sizes the map a conversion builds. */
+	int capacity() {
+		return h.hashes.length;
 	}
 
 	private void grow( int n ) {
-		int newCap = Math.max( n * 2, 16 );
+		resize( Math.max( n * 2, floor ), n, 0, null );
+	}
+
+	/**
+	 * Grow the pair. An unpublished holder swaps the arrays inside the same {@code Holder}, nobody else has
+	 * loaded it; a published one gets a NEW holder so a reader already scanning the old arrays finishes
+	 * against a frozen snapshot.
+	 */
+	private void resize( int newCap, int count, int epoch, Object map ) {
+		Holder x = h;
 		Object[] nd = new Object[newCap * 2];
 		long[] nh = new long[newCap];
-		System.arraycopy( h.data, 0, nd, 0, n * 2 );
-		System.arraycopy( h.hashes, 0, nh, 0, n );
-		h = new Holder( nd, nh, n, 0, null );
+		System.arraycopy( x.data, 0, nd, 0, count * 2 );
+		System.arraycopy( x.hashes, 0, nh, 0, count );
+		if ( published ) {
+			h = new Holder( nd, nh, count, epoch, map );
+			return;
+		}
+		x.data = nd;
+		x.hashes = nh;
+		x.count = count;
 	}
 
 	private Object readUnderLock( Collection.Key key, long targetHash ) {
@@ -527,6 +597,21 @@ final class KeyValueHolder {
 			unlock();
 		}
 	}
+
+	private boolean pairUnderLock( int index, Object[] out ) {
+		lock();
+		try {
+			Holder x = h;
+			if ( x.map != null || index >= x.count ) return false;
+			out[ 0 ] = x.data[ index * 2 ];
+			out[ 1 ] = x.data[ index * 2 + 1 ];
+			return true;
+		}
+		finally {
+			unlock();
+		}
+	}
+
 	private Object[] keysUnderLock() {
 		lock();
 		try {

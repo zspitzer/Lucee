@@ -328,6 +328,12 @@ public class StructImpl extends StructSupport {
 		backend.clear();
 	}
 
+	/** Pre-size the backing storage. A no-op on the map-backed type, and on a negative hint. */
+	public void ensureCapacity( int capacity ) {
+		if ( capacity < 0 ) return;
+		backend.ensureCapacity( capacity );
+	}
+
 	@Override
 	public Collection duplicate(boolean deepCopy) {
 		Struct sct = new StructImpl(getType());

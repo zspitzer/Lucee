@@ -1226,7 +1226,7 @@
 		"desc": "Sets the initial capacity (size) for the local scope storage",
 		"category": "performance",
 		"type": "numeric",
-		"default": 16
+		"default": 8
 	},
 	{
 		"sysprop": "lucee.scope.pool.maxsize",

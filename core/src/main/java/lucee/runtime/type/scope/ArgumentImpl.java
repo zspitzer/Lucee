@@ -78,9 +78,17 @@ public final class ArgumentImpl extends ScopeSupport implements Argument, ArrayP
 	 * constructor of the class
 	 */
 	public ArgumentImpl() {
+		this( -1 );
+	}
+
+	/**
+	 * @param sizeHint the declared argument count, -1 to fall back to the configured capacity
+	 */
+	public ArgumentImpl( int sizeHint ) {
 		// declaration order is load-bearing here: positional arguments, structKeyArray() and for-in all follow it
 		super("arguments", SCOPE_ARGUMENTS,
-				StructImpl.KV_BACKEND ? StructImpl.TYPE_KV_LINKED : StructImpl.TYPE_LINKED_NOT_SYNC, argumentInitialCapacity);
+				StructImpl.KV_BACKEND ? StructImpl.TYPE_KV_LINKED : StructImpl.TYPE_LINKED_NOT_SYNC,
+				(sizeHint < 0) ? argumentInitialCapacity : sizeHint);
 	}
 
 	@Override
