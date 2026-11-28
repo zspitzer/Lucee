@@ -564,6 +564,8 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 		// arguments
 		Argument[] args = bif.getArguments();
 		Type[] argTypes;
+		// LDEV-7039: the member-position argument is the receiver, and a receiver is never bound
+		int receiver = bif.getArgType() == FunctionLibFunction.ARG_FIX ? memberPosition(bif) : -1;
 		boolean core = bif.getFlf().isCore();
 		if (core) {
 			try {
@@ -613,6 +615,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 					// if (!Types.toType(bc, vt.type).equals(argTypes[index]))
 					// aprint.e("argument type missmatch[" + vt.type + "->" + Types.toType(bc, vt.type) + "!=" +
 					// argTypes[index] + "]");
+					if (index - 1 == receiver) ArgumentImpl.noBindReceiver(vt.value);
 					if (vt.value == null) ASMConstants.NULL(bc.getAdapter());
 					else vt.value.writeOut(bc, Types.isPrimitiveType(argTypes[index]) ? MODE_VALUE : MODE_REF);
 				}
@@ -635,7 +638,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 					rtnType = m.getReturnType();
 					// first argument is PC that is already written
 					for (int i = 1; i < argTypes.length; i++) {
-						((ArgumentImpl) args[i - 1]).writeOutValue(bc, Types.isPrimitiveType(argTypes[i]) ? MODE_VALUE : MODE_REF);
+						((ArgumentImpl) args[i - 1]).writeOutValue(bc, Types.isPrimitiveType(argTypes[i]) ? MODE_VALUE : MODE_REF, i - 1 == receiver);
 					}
 				}
 
@@ -662,7 +665,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 					for (int i = 1; i < argTypes.length; i++) {
 						// we do have an argument for it
 						if (args.length >= i) {
-							((ArgumentImpl) args[i - 1]).writeOutValue(bc, Types.isPrimitiveType(argTypes[i]) ? MODE_VALUE : MODE_REF);
+							((ArgumentImpl) args[i - 1]).writeOutValue(bc, Types.isPrimitiveType(argTypes[i]) ? MODE_VALUE : MODE_REF, i - 1 == receiver);
 						}
 						else {
 							def = getDefaultValue(bc.getFactory(), fargs.get(i - 1));
@@ -718,6 +721,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 			argTypes = new Type[2];
 			argTypes[0] = Types.PAGE_CONTEXT;
 			argTypes[1] = Types.OBJECT_ARRAY;
+			if (receiver >= 0 && receiver < args.length) ArgumentImpl.noBindReceiver(((ArgumentImpl) args[receiver]).getRawValue());
 			ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, args);
 		}
 
@@ -756,6 +760,12 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 			}
 		}
 		return rtnType;
+	}
+
+	private static int memberPosition(BIF bif) {
+		FunctionLibFunction flf = bif.getFlf();
+		if (flf.getMemberNames() == null) return -1;
+		return flf.getMemberPosition() - 1;
 	}
 
 	private static lucee.transformer.dynamic.meta.Method getMethod(Clazz clazz, ArrayList<FunctionLibFunctionArg> _args, Type returnType, BytecodeContext bc, Position pos)

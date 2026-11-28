@@ -21,11 +21,14 @@ package lucee.transformer.bytecode.expression.var;
 import org.objectweb.asm.Type;
 
 import lucee.runtime.type.Struct;
+import lucee.runtime.type.scope.Scope;
 import lucee.transformer.TransformerException;
 import lucee.transformer.bytecode.BytecodeContext;
 import lucee.transformer.bytecode.expression.ExpressionBase;
+import lucee.transformer.cast.Cast;
 import lucee.transformer.expression.Expression;
 import lucee.transformer.expression.var.Argument;
+import lucee.transformer.expression.var.Variable;
 
 public class ArgumentImpl extends ExpressionBase implements Argument {
 
@@ -74,11 +77,35 @@ public class ArgumentImpl extends ExpressionBase implements Argument {
 		return ((ExpressionBase) getValue()).writeOutAsType(bc, mode);
 	}
 
+	public Type writeOutValue(BytecodeContext bc, int mode, boolean receiver) throws TransformerException {
+		if (receiver) noBindReceiver(raw);
+		return writeOutValue(bc, mode);
+	}
+
 	public Type writeOutValue(BytecodeContext bc, int mode) throws TransformerException {
 		bc.visitLine(getStart());
 		Type t = ((ExpressionBase) getValue()).writeOutAsType(bc, mode);
 		bc.visitLine(getEnd());
 		return t;
+	}
+
+	/**
+	 * The member-position argument of a function is the receiver, and the member form has always written
+	 * that receiver out unbound (TypeScope.METHODS), so a bare scope in that position is only read, never
+	 * retained, and does not need binding (LDEV-7039).
+	 */
+	static void noBindReceiver(Expression value) {
+		if (value == null) return;
+		while (value instanceof Cast)
+			value = ((Cast) value).getExpr();
+		if (!(value instanceof Variable)) return;
+		Variable var = (Variable) value;
+		if (var.getCount() != 0) return;
+		switch (var.getScope()) {
+		case Scope.SCOPE_ARGUMENTS:
+		case Scope.SCOPE_LOCAL:
+			var.setAsCollection(Boolean.TRUE);
+		}
 	}
 
 	/**
