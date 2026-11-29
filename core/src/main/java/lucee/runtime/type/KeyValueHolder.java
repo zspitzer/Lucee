@@ -399,7 +399,15 @@ final class KeyValueHolder implements KVBackend {
 
 	private boolean putLocked( Collection.Key key, Object value, long targetHash ) {
 		Holder x = h;
-		if ( x.map != null ) return true;
+		// A conversion can land between put()'s h.map check and this point - convert() takes the same lock and
+		// publishes a NEW holder with the map. Returning here without writing would drop the put silently, so
+		// the map has to be written. Found by ConvertVsPut against the model, not by any CFML test: the value
+		// simply is not there, with no exception and no log.
+		if ( x.map != null ) {
+			Map<Collection.Key, Object> m = asMap();
+			m.put( key, value );
+			return true;
+		}
 		int n = x.count;
 		long[] hs = x.hashes;
 		Object[] d = x.data;
