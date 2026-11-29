@@ -1,9 +1,15 @@
 package lucee.runtime.type;
-
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.concurrent.locks.ReentrantLock;
 
+import lucee.commons.collection.MapFactory;
+import lucee.runtime.type.Collection.Key;
 
 /**
  * Array-backed key-value storage for a scope that never migrates into a map. Pairs live in a
@@ -18,9 +24,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * Deletes compact the live pairs instead of tombstoning, because {@code ArgumentImpl.getE(int)}
  * indexes positions directly and a gap would silently return the wrong argument.
  */
-final class KeyValueHolder {
+final class KeyValueHolder implements KVBackend {
 
-	static final Object NOT_FOUND = new Object();
+	static final Object NOT_FOUND = KVBackend.NOT_FOUND;
 
 	static final class Holder {
 		// mutable while unpublished: a request-local holder grows into the same snapshot, a published one is replaced
@@ -56,6 +62,9 @@ final class KeyValueHolder {
 		}
 	}
 
+	private final int type;
+	// construction-time verdict: copy() and asMap() need it after conversion, when only the map is left
+	private final boolean ordered;
 	private volatile Holder h;
 	private volatile boolean published;
 	// lazy writer lock, lifted from ArrayImpl.java:120-124. The thin CAS claims owner before the lock is
@@ -68,7 +77,9 @@ final class KeyValueHolder {
 	// Growth floor: a presized holder doubles from its own capacity, a lazy one gets 8 slots on its first put.
 	private final int floor;
 
-	KeyValueHolder( int capacity ) {
+	KeyValueHolder( int type, int capacity ) {
+		this.type = type;
+		this.ordered = type == StructImpl.TYPE_KV_LINKED;
 		this.floor = (capacity > 0) ? capacity : 8;
 		h = new Holder( new Object[capacity * 2], new long[capacity], 0, 0, null );
 	}
@@ -83,13 +94,15 @@ final class KeyValueHolder {
 		return published;
 	}
 
-	boolean isConverted() {
+	@Override
+	public boolean isConverted() {
 		return h.map != null;
 	}
 
-	int size() {
+	@Override
+	public int size() {
 		Holder x = h;
-		if ( x.map != null ) return ((java.util.Map<Collection.Key, Object>) x.map).size();
+		if ( x.map != null ) return asMap().size();
 		return x.count;
 	}
 
@@ -118,9 +131,14 @@ final class KeyValueHolder {
 	}
 
 	/** @return the value for the key, or {@code NOT_FOUND}; a converted holder also answers NOT_FOUND */
-	Object get( Collection.Key key ) {
+	@Override
+	public Object get( Collection.Key key ) {
 		Holder x = h;
-		if ( x.map != null ) return null;
+		if ( x.map != null ) {
+			Map<Collection.Key, Object> m = asMap();
+			if ( !m.containsKey( key ) ) return NOT_FOUND;
+			return m.get( key );
+		}
 		long targetHash = key.hash();
 		if ( !published ) {
 			int n = x.count;
@@ -177,9 +195,16 @@ final class KeyValueHolder {
 	}
 
 	/** {@code ArgumentImpl.getE(int)} - 0-based positional into the declaration order. */
-	Object getAt( int index ) {
+	@Override
+	public Object getAt( int index ) {
 		Holder x = h;
-		if ( x.map != null ) return null;
+		if ( x.map != null ) {
+			int i = 0;
+			for ( Collection.Key k: asMap().keySet() ) {
+				if ( i++ == index ) return asMap().get( k );
+			}
+			return NOT_FOUND;
+		}
 		if ( index < 0 ) return NOT_FOUND;
 		if ( !published ) {
 			if ( index >= x.count ) return NOT_FOUND;
@@ -274,12 +299,31 @@ final class KeyValueHolder {
 		return pairUnderLock( index, out );
 	}
 
-	Object map() {
-		return h.map;
+	/** The map a converted holder delegates to: declaration order for the ordered type, concurrency otherwise. */
+	private Map<Collection.Key, Object> newMap() {
+		int cap = Math.max( 16, capacity() );
+		if ( ordered ) return Collections.synchronizedMap( new LinkedHashMap<Collection.Key, Object>( cap ) );
+		return MapFactory.getConcurrentMap( cap );
+	}
+
+	@Override
+	public Map<Collection.Key, Object> asMap() {
+		Map<Collection.Key, Object> existing = (Map<Collection.Key, Object>) h.map;
+		if ( existing != null ) return existing;
+		return convert( newMap() );
 	}
 
 	/** @return the keys in declaration order, or null when the holder has converted */
-	Object[] keys() {
+	@Override
+	public Key[] keys() {
+		Object[] keys = rawKeys();
+		if ( keys != null ) return (Key[]) keys;
+		Map<Collection.Key, Object> m = asMap();
+		return (Key[]) m.keySet().toArray( new Key[m.size()] );
+	}
+
+	/** @return the keys in declaration order, or null when the holder has converted */
+	private Object[] rawKeys() {
 		Holder x = h;
 		if ( x.map != null ) return null;
 		if ( !published ) {
@@ -306,10 +350,17 @@ final class KeyValueHolder {
 		return keysUnderLock();
 	}
 
-	/** @return true when the caller must delegate to the map instead, false when the holder handled it */
-	boolean put( Collection.Key key, Object value ) {
-		if ( h.map != null ) return true;
-		long targetHash = key.hash();
+	@Override
+	public void put( Collection.Key key, Object value ) {
+		if ( h.map != null ) {
+			asMap().put( key, value );
+			return;
+		}
+		putHolder( key, value, key.hash() );
+	}
+
+	/** holder-path write; the boolean result is only "the map handled it instead" */
+	private boolean putHolder( Collection.Key key, Object value, long targetHash ) {
 		if ( !published ) {
 			Holder x = h;
 			int n = x.count;
@@ -390,10 +441,18 @@ final class KeyValueHolder {
 		COUNT.setRelease( y, n + 1 );
 	}
 
-	/** @return true when the caller must delegate to the map instead */
-	boolean remove( Collection.Key key ) {
-		if ( h.map != null ) return true;
-		long targetHash = key.hash();
+	@Override
+	public Object remove( Collection.Key key ) {
+		if ( isConverted() ) {
+			Map<Collection.Key, Object> m = asMap();
+			if ( !m.containsKey( key ) ) return NOT_FOUND;
+			return m.remove( key );
+		}
+		return removeBound( key, key.hash() );
+	}
+
+	/** holder-path delete, returning the removed value or {@code NOT_FOUND}; one scan in both modes */
+	public Object removeBound( Collection.Key key, long targetHash ) {
 		if ( !published ) {
 			Holder x = h;
 			int n = x.count;
@@ -401,21 +460,29 @@ final class KeyValueHolder {
 			Object[] d = x.data;
 			for ( int i = 0; i < n; i++ ) {
 				if ( hs[i] == targetHash && key.equals( d[i * 2] ) ) {
+					Object removed = d[i * 2 + 1];
 					compact( x, i, n );
-					return false;
+					return removed;
 				}
 			}
-			return false;
+			return NOT_FOUND;
 		}
 		lock();
 		try {
 			Holder x = h;
-			if ( x.map != null ) return true;
+			// a concurrent convert() between remove()'s check and this lock owns the key now, so the map
+			// must answer the delete or it would be silently dropped
+			if ( x.map != null ) {
+				Map<Collection.Key, Object> m = asMap();
+				if ( !m.containsKey( key ) ) return NOT_FOUND;
+				return m.remove( key );
+			}
 			int n = x.count;
 			long[] hs = x.hashes;
 			Object[] d = x.data;
 			for ( int i = 0; i < n; i++ ) {
 				if ( hs[i] == targetHash && key.equals( d[i * 2] ) ) {
+					Object removed = d[i * 2 + 1];
 					int e = x.epoch;
 					// the odd epoch must be visible before the shift, as ArrayImpl.java:585-586
 					EPOCH.setOpaque( x, e + 1 );
@@ -433,11 +500,11 @@ final class KeyValueHolder {
 					ELEMENT.setRelease( d, last * 2 + 1, null );
 					COUNT.setRelease( x, last );
 					EPOCH.setRelease( x, e + 2 );
-					return false;
+					return removed;
 				}
 			}
 			// a miss changes nothing, so concurrent readers stay valid
-			return false;
+			return NOT_FOUND;
 		}
 		finally {
 			unlock();
@@ -493,10 +560,19 @@ final class KeyValueHolder {
 		long[] nh = new long[Math.max( capacity, n )];
 		System.arraycopy( x.data, 0, nd, 0, n * 2 );
 		System.arraycopy( x.hashes, 0, nh, 0, n );
-		return new KeyValueHolder( nd, nh, n );
+		return new KeyValueHolder( nd, nh, n, type );
 	}
 
-	private KeyValueHolder( Object[] data, long[] hashes, int count ) {
+	@Override
+	public KVBackend copy() {
+		KeyValueHolder copy = copyTo( size() );
+		if ( copy == null ) return new MapBackend( asMap(), ordered );
+		return copy;
+	}
+
+	private KeyValueHolder( Object[] data, long[] hashes, int count, int type ) {
+		this.type = type;
+		this.ordered = type == StructImpl.TYPE_KV_LINKED;
 		this.floor = hashes.length;
 		h = new Holder( data, hashes, count, 0, null );
 	}
@@ -519,7 +595,8 @@ final class KeyValueHolder {
 	}
 
 	/** Raise the capacity to at least {@code cap}. The only place capacity grows outside a put. */
-	void ensureCapacity( int cap ) {
+	@Override
+	public void ensureCapacity( int cap ) {
 		if ( cap <= h.hashes.length ) return;
 		Holder x = h;
 		resize( Math.max( cap, x.hashes.length * 2 ), x.count, x.epoch, x.map );
@@ -671,5 +748,172 @@ final class KeyValueHolder {
 		viaLock = false;
 		OWNER.setRelease( this, null );
 		if ( rl ) lock.unlock();
+	}
+
+	@Override
+	public boolean containsKey( Collection.Key key ) {
+		return get( key ) != NOT_FOUND;
+	}
+
+	@Override
+	public Key firstKey() {
+		if ( isConverted() ) {
+			Iterator<Collection.Key> it = asMap().keySet().iterator();
+			return it.hasNext() ? it.next() : null;
+		}
+		Object key = getAtKey( 0 );
+		return key == NOT_FOUND ? null : (Key) key;
+	}
+
+	@Override
+	public Key lastKey() {
+		if ( isConverted() ) {
+			Key last = null;
+			for ( Iterator<Collection.Key> it = asMap().keySet().iterator(); it.hasNext(); ) last = it.next();
+			return last;
+		}
+		Object key = getAtKey( size() - 1 );
+		return key == NOT_FOUND ? null : (Key) key;
+	}
+
+	@Override
+	public void clear() {
+		if ( isConverted() ) {
+			asMap().clear();
+			return;
+		}
+		reset();
+	}
+
+	@Override
+	public Iterator<Key> keyIterator() {
+		if ( isConverted() ) return asMap().keySet().iterator();
+		return new LiveKeyIterator();
+	}
+
+	@Override
+	public Iterator<Map.Entry<Key, Object>> entryIterator() {
+		if ( isConverted() ) return asMap().entrySet().iterator();
+		return new LiveEntryIterator();
+	}
+
+	@Override
+	public Iterator<Object> valueIterator() {
+		if ( isConverted() ) return asMap().values().iterator();
+		return new LiveValueIterator();
+	}
+
+	@Override
+	public boolean sync() {
+		if ( isConverted() ) return false;
+		publish();
+		return true;
+	}
+
+	@Override
+	public int syncType() {
+		return type;
+	}
+
+	@Override
+	public boolean ordered() {
+		return ordered;
+	}
+
+	/** One validated point read per step, so a compaction mid-walk continues rather than throwing. */
+	private final class LiveKeyIterator implements Iterator<Key> {
+		private int index;
+
+		@Override
+		public boolean hasNext() {
+			return getAtKey( index ) != NOT_FOUND;
+		}
+
+		@Override
+		public Key next() {
+			Object key = getAtKey( index );
+			if ( key == NOT_FOUND ) throw new NoSuchElementException();
+			index++;
+			return (Key) key;
+		}
+	}
+
+	private final class LiveValueIterator implements Iterator<Object> {
+		private int index;
+
+		@Override
+		public boolean hasNext() {
+			return getAt( index ) != NOT_FOUND;
+		}
+
+		@Override
+		public Object next() {
+			Object value = getAt( index );
+			if ( value == NOT_FOUND ) throw new NoSuchElementException();
+			index++;
+			return value;
+		}
+	}
+
+	/** One validated read per step, and one {@code Entry} reused across the walk. */
+	private final class LiveEntryIterator implements Iterator<Map.Entry<Key, Object>> {
+		private int index;
+		private final Object[] out = new Object[ 2 ];
+		private final LiveEntry entry = new LiveEntry();
+		private boolean peeked;
+
+		@Override
+		public boolean hasNext() {
+			if ( !peeked ) peeked = getAtPair( index, out );
+			return peeked;
+		}
+
+		@Override
+		public Map.Entry<Key, Object> next() {
+			if ( !peeked && !getAtPair( index, out ) ) throw new NoSuchElementException();
+			entry.set( (Key) out[ 0 ], out[ 1 ] );
+			peeked = false;
+			index++;
+			return entry;
+		}
+	}
+
+	private static final class LiveEntry implements Map.Entry<Key, Object> {
+		private Key key;
+		private Object value;
+
+		void set( Key key, Object value ) {
+			this.key = key;
+			this.value = value;
+		}
+
+		@Override
+		public Key getKey() {
+			return key;
+		}
+
+		@Override
+		public Object getValue() {
+			return value;
+		}
+
+		@Override
+		public Object setValue( Object value ) {
+			Object old = this.value;
+			this.value = value;
+			return old;
+		}
+
+		@Override
+		public boolean equals( Object obj ) {
+			if ( !(obj instanceof Map.Entry) ) return false;
+			Map.Entry<?, ?> other = (Map.Entry<?, ?>) obj;
+			return key.equals( other.getKey() ) && java.util.Objects.equals( value, other.getValue() );
+		}
+
+		@Override
+		public int hashCode() {
+			return key.hashCode() ^ (value == null ? 0 : value.hashCode());
+		}
 	}
 }

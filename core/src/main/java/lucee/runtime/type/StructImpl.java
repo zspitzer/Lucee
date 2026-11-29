@@ -108,12 +108,12 @@ public class StructImpl extends StructSupport {
 	/** The storage the type asks for. A holder never becomes a map until an operation needs one. */
 	private static KVBackend newBackend(int type, int capacity) {
 		if (type == TYPE_KV) {
-			return new HolderBackend( TYPE_KV, capacity );
+			return new KeyValueHolder( TYPE_KV, capacity );
 		}
 		if (type == TYPE_KV_LINKED) {
 			// the fallback must keep declaration order: positional arguments, structKeyArray() and for-in
 			// all follow it, and a concurrent map would scramble it
-			return new HolderBackend( TYPE_KV_LINKED, capacity );
+			return new KeyValueHolder( TYPE_KV_LINKED, capacity );
 		}
 		return new MapBackend(type, capacity);
 	}
@@ -172,7 +172,7 @@ public class StructImpl extends StructSupport {
 	/** Same positional read, with the absent marker the caller chooses. */
 	protected Object getAt(int index, Object missing) {
 		Object v = backend.getAt(index);
-		return v == KeyValueHolder.NOT_FOUND ? missing : v;
+		return v == KVBackend.NOT_FOUND ? missing : v;
 	}
 
 	/** The one-way conversion boundary. Only operations that genuinely need a Map call this. */
@@ -203,7 +203,7 @@ public class StructImpl extends StructSupport {
 	@Override
 	public Object get(Collection.Key key, Object defaultValue) {
 		Object val = backend.get(key);
-		if (val == KeyValueHolder.NOT_FOUND) return defaultValue;
+		if (val == KVBackend.NOT_FOUND) return defaultValue;
 		if (val == null && !NullSupportHelper.full()) return defaultValue;
 		return val;
 	}
@@ -211,26 +211,26 @@ public class StructImpl extends StructSupport {
 	@Override
 	public Object get(PageContext pc, Collection.Key key, Object defaultValue) {
 		Object val = backend.get(key);
-		if (val == KeyValueHolder.NOT_FOUND) return defaultValue;
+		if (val == KVBackend.NOT_FOUND) return defaultValue;
 		if (val == null && !NullSupportHelper.full(pc)) return defaultValue;
 		return val;
 	}
 
 	public Object g(Collection.Key key, Object defaultValue) {
 		Object val = backend.get(key);
-		return val == KeyValueHolder.NOT_FOUND ? defaultValue : val;
+		return val == KVBackend.NOT_FOUND ? defaultValue : val;
 	}
 
 	public Object g(Collection.Key key) throws PageException {
 		Object res = backend.get(key);
-		if (res != KeyValueHolder.NOT_FOUND) return res;
+		if (res != KVBackend.NOT_FOUND) return res;
 		throw StructSupport.invalidKey(null, this, key, null);
 	}
 
 	@Override
 	public Object get(Collection.Key key) throws PageException {
 		Object res = backend.get(key);
-		if (res == KeyValueHolder.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
+		if (res == KVBackend.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
 		if (res == null && !NullSupportHelper.full()) {
 			throw StructSupport.invalidKey(null, this, key, null);
 		}
@@ -240,7 +240,7 @@ public class StructImpl extends StructSupport {
 	@Override
 	public Object get(PageContext pc, Key key) throws PageException {
 		Object res = backend.get(key);
-		if (res == KeyValueHolder.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
+		if (res == KVBackend.NOT_FOUND) throw StructSupport.invalidKey(null, this, key, null);
 		if (res == null && !NullSupportHelper.full(pc)) {
 			throw StructSupport.invalidKey(null, this, key, null);
 		}
@@ -304,7 +304,7 @@ public class StructImpl extends StructSupport {
 	@Override
 	public Object remove(Collection.Key key) throws PageException {
 		Object res = backend.remove(key);
-		if (res == KeyValueHolder.NOT_FOUND) throw new ExpressionException("can't remove key [" + key + "] from struct, key does not exist");
+		if (res == KVBackend.NOT_FOUND) throw new ExpressionException("can't remove key [" + key + "] from struct, key does not exist");
 		if (res != null || NullSupportHelper.full()) return res;
 		throw new ExpressionException("can't remove key [" + key + "] from struct, key value is [null] what is equal do not existing in case full null support is not enabled");
 	}
@@ -312,13 +312,13 @@ public class StructImpl extends StructSupport {
 	@Override
 	public Object removeEL(Collection.Key key) {
 		Object res = backend.remove(key);
-		return res == KeyValueHolder.NOT_FOUND ? null : res;
+		return res == KVBackend.NOT_FOUND ? null : res;
 	}
 
 	@Override
 	public Object remove(Collection.Key key, Object defaultValue) {
 		Object res = backend.remove(key);
-		if (res == KeyValueHolder.NOT_FOUND) return defaultValue;
+		if (res == KVBackend.NOT_FOUND) return defaultValue;
 		if (res != null || NullSupportHelper.full()) return res;
 		return defaultValue;
 	}

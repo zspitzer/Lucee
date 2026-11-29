@@ -12,6 +12,9 @@ import lucee.runtime.type.Collection.Key;
  */
 interface KVBackend {
 
+	/** the absent-value marker every implementation returns from {@code get()} / {@code remove()} */
+	Object NOT_FOUND = new Object();
+
 	Object get( Key key );
 
 	void put( Key key, Object value );
@@ -52,6 +55,9 @@ interface KVBackend {
 	/** the type to record after sync(), so a published holder keeps its own verdict */
 	int syncType();
 	boolean ordered();
+
+	/** shallow copy into a fresh backend; a converted holder copies as a map */
+	KVBackend copy();
 
 	boolean isConverted();
 }

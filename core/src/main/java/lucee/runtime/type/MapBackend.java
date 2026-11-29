@@ -62,7 +62,7 @@ final class MapBackend implements KVBackend {
 
 	public Object get( Key key ) {
 		Object v = map.get( key );
-		return v == null && !map.containsKey( key ) ? KeyValueHolder.NOT_FOUND : v;
+		return v == null && !map.containsKey( key ) ? KVBackend.NOT_FOUND : v;
 	}
 
 	public void put( Key key, Object value ) {
@@ -70,7 +70,7 @@ final class MapBackend implements KVBackend {
 	}
 
 	public Object remove( Key key ) {
-		if ( !map.containsKey( key ) ) return KeyValueHolder.NOT_FOUND;
+		if ( !map.containsKey( key ) ) return KVBackend.NOT_FOUND;
 		return map.remove( key );
 	}
 
@@ -121,10 +121,9 @@ final class MapBackend implements KVBackend {
 	public Object getAt( int index ) {
 		int i = 0;
 		for ( Key key: map.keySet() ) {
-			if ( ++i > index ) return KeyValueHolder.NOT_FOUND;
-			if ( i == index ) return map.get( key );
+			if ( i++ == index ) return map.get( key );
 		}
-		return KeyValueHolder.NOT_FOUND;
+		return KVBackend.NOT_FOUND;
 	}
 
 	public Map<Key, Object> asMap() {
@@ -154,5 +153,12 @@ final class MapBackend implements KVBackend {
 
 	public boolean isConverted() {
 		return false;
+	}
+
+	@Override
+	public KVBackend copy() {
+		MapBackend copy = new MapBackend( type, Math.max( 16, map.size() ) );
+		copy.map.putAll( map );
+		return copy;
 	}
 }
