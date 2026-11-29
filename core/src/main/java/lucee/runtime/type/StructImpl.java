@@ -21,12 +21,17 @@ package lucee.runtime.type;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
+import lucee.commons.collection.AccessOrderLimitedSizeMap;
 import lucee.commons.collection.MapFactory;
+import lucee.commons.collection.RefMap;
+import lucee.commons.collection.RefMap.ReferenceType;
 import lucee.commons.io.SystemUtil;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.runtime.op.Caster;
@@ -101,12 +106,15 @@ public class StructImpl extends StructSupport {
 	}
 
 	public StructImpl(int type, int initialCapacity, int max) {
-		backend = newBackend(type, initialCapacity);
+		backend = newBackend(type, initialCapacity, max);
 		this.type = type;
 	}
 
-	/** The storage the type asks for. A holder never becomes a map until an operation needs one. */
-	private static KVBackend newBackend(int type, int capacity) {
+	/**
+	 * The storage a type asks for. One chain, next to the TYPE_* constants it switches on: the seam
+	 * owns the dispatch, it does not get to own the constructor.
+	 */
+	static KVBackend newBackend(int type, int capacity, int max) {
 		if (type == TYPE_KV) {
 			return new KeyValueHolder( TYPE_KV, capacity );
 		}
@@ -115,7 +123,18 @@ public class StructImpl extends StructSupport {
 			// all follow it, and a concurrent map would scramble it
 			return new KeyValueHolder( TYPE_KV_LINKED, capacity );
 		}
-		return new MapBackend(type, capacity);
+
+		Map<Collection.Key, Object> map;
+		if (type == TYPE_REGULAR) map = new HashMap<Collection.Key, Object>( capacity );
+		else if (type == TYPE_SYNC) map = MapFactory.getConcurrentMap( capacity );
+		else if (type == TYPE_SOFT) map = Collections.synchronizedMap( new RefMap<Collection.Key, Object>( ReferenceType.SOFT, capacity, 0.75f ) );
+		else if (type == TYPE_MAX) map = Collections.synchronizedMap( new AccessOrderLimitedSizeMap<Collection.Key, Object>( max, capacity ) );
+		else if (type == TYPE_LINKED) map = Collections.synchronizedMap( new LinkedHashMap<Collection.Key, Object>( capacity ) );
+		else if (type == TYPE_LINKED_NOT_SYNC || type == TYPE_LINKED_CASESENSITIVE) map = new LinkedHashMap<Collection.Key, Object>( capacity );
+		else if (type == TYPE_WEAKED) map = Collections.synchronizedMap( new WeakHashMap<Collection.Key, Object>( capacity ) );
+		else map = new HashMap<Collection.Key, Object>( capacity );
+
+		return new MapBackend( map, type, max );
 	}
 
 	private void writeObject(java.io.ObjectOutputStream out) throws IOException {
@@ -131,7 +150,7 @@ public class StructImpl extends StructSupport {
 	private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException {
 		type = in.readInt();
 		int n = in.readInt();
-		backend = newBackend(type, Math.max(DEFAULT_INITIAL_CAPACITY, n));
+		backend = newBackend(type, Math.max(DEFAULT_INITIAL_CAPACITY, n), -1);
 		for (int i = 0; i < n; i++) {
 			backend.put((Collection.Key) in.readObject(), in.readObject());
 		}

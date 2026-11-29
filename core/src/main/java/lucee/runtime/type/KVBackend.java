@@ -56,8 +56,5 @@ interface KVBackend {
 	int syncType();
 	boolean ordered();
 
-	/** shallow copy into a fresh backend; a converted holder copies as a map */
-	KVBackend copy();
-
 	boolean isConverted();
 }

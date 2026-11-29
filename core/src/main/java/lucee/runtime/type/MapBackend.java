@@ -15,49 +15,26 @@ import lucee.commons.collection.RefMap.ReferenceType;
 import lucee.runtime.type.Collection.Key;
 
 /**
- * Map-backed storage — the fallback arm, and what every struct that isn't holder-backed uses. The
- * map type comes from the ordered verdict, once, in the constructor: linked for ordered storage,
- * plain or concurrent for unordered. Eviction types stay here permanently, because a read that
- * mutates is not a lock-free read.
+/**
+ * Map-backed storage — the fallback arm, and what every struct that isn't holder-backed uses. It
+ * holds a map it did not choose: {@code StructImpl.newBackend} owns the type-to-storage decision and
+ * hands the result in, so the chain lives next to the {@code TYPE_*} constants it switches on.
+ * Eviction types stay here permanently, because a read that mutates is not a lock-free read.
  */
 final class MapBackend implements KVBackend {
 
 	private Map<Key, Object> map;
 	private final int type;
+	private final int max;
 	private final boolean ordered;
 	private boolean synced;
 
-	MapBackend( Map<Key, Object> map, boolean ordered ) {
+	MapBackend( Map<Key, Object> map, int type, int max ) {
 		this.map = map;
-		this.type = ordered ? StructImpl.TYPE_LINKED_NOT_SYNC : StructImpl.TYPE_REGULAR;
-		this.ordered = ordered;
-	}
-
-	MapBackend( int type, int capacity ) {
 		this.type = type;
+		this.max = max;
 		this.ordered = type == StructImpl.TYPE_LINKED || type == StructImpl.TYPE_LINKED_NOT_SYNC
 				|| type == StructImpl.TYPE_LINKED_CASESENSITIVE;
-		if ( type == StructImpl.TYPE_LINKED ) {
-			this.map = Collections.synchronizedMap( new LinkedHashMap<Key, Object>( capacity ) );
-		}
-		else if ( type == StructImpl.TYPE_LINKED_NOT_SYNC || type == StructImpl.TYPE_LINKED_CASESENSITIVE ) {
-			this.map = new LinkedHashMap<Key, Object>( capacity );
-		}
-		else if ( type == StructImpl.TYPE_SYNC ) {
-			this.map = MapFactory.getConcurrentMap( capacity );
-		}
-		else if ( type == StructImpl.TYPE_SOFT ) {
-			this.map = Collections.synchronizedMap( new RefMap<Key, Object>( ReferenceType.SOFT, capacity, 0.75f ) );
-		}
-		else if ( type == StructImpl.TYPE_MAX ) {
-			this.map = Collections.synchronizedMap( new AccessOrderLimitedSizeMap<Key, Object>( capacity, capacity ) );
-		}
-		else if ( type == StructImpl.TYPE_WEAKED ) {
-			this.map = Collections.synchronizedMap( new WeakHashMap<Key, Object>( capacity ) );
-		}
-		else {
-			this.map = new HashMap<Key, Object>( capacity );
-		}
 	}
 
 	public Object get( Key key ) {
@@ -130,7 +107,10 @@ final class MapBackend implements KVBackend {
 		return map;
 	}
 
-	/** Today's convert-then-wrap: a linked map stays linked, the order verdict survives the wrap. */
+	/**
+	 * Converts in place: an empty map becomes a concurrent one, everything else is wrapped. An empty
+	 * ordered map therefore loses its order while {@link #syncType()} keeps reporting linked.
+	 */
 	public boolean sync() {
 		if ( synced ) return false;
 		synced = true;
@@ -153,12 +133,5 @@ final class MapBackend implements KVBackend {
 
 	public boolean isConverted() {
 		return false;
-	}
-
-	@Override
-	public KVBackend copy() {
-		MapBackend copy = new MapBackend( type, Math.max( 16, map.size() ) );
-		copy.map.putAll( map );
-		return copy;
 	}
 }

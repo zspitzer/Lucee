@@ -63,7 +63,7 @@ final class KeyValueHolder implements KVBackend {
 	}
 
 	private final int type;
-	// construction-time verdict: copy() and asMap() need it after conversion, when only the map is left
+	// construction-time verdict: asMap() needs it after conversion, when only the map is left
 	private final boolean ordered;
 	private volatile Holder h;
 	private volatile boolean published;
@@ -561,13 +561,6 @@ final class KeyValueHolder implements KVBackend {
 		System.arraycopy( x.data, 0, nd, 0, n * 2 );
 		System.arraycopy( x.hashes, 0, nh, 0, n );
 		return new KeyValueHolder( nd, nh, n, type );
-	}
-
-	@Override
-	public KVBackend copy() {
-		KeyValueHolder copy = copyTo( size() );
-		if ( copy == null ) return new MapBackend( asMap(), ordered );
-		return copy;
 	}
 
 	private KeyValueHolder( Object[] data, long[] hashes, int count, int type ) {
