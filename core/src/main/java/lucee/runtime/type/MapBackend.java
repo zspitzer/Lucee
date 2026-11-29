@@ -108,13 +108,14 @@ final class MapBackend implements KVBackend {
 	}
 
 	/**
-	 * Converts in place: an empty map becomes a concurrent one, everything else is wrapped. An empty
-	 * ordered map therefore loses its order while {@link #syncType()} keeps reporting linked.
+	 * Converts in place: an empty unordered map becomes a concurrent one, everything else is wrapped.
+	 * An ordered map is always wrapped — it was born linked, and a concurrent map would drop the order
+	 * {@link #syncType()} promises.
 	 */
 	public boolean sync() {
 		if ( synced ) return false;
 		synced = true;
-		if ( map.isEmpty() ) {
+		if ( !ordered && map.isEmpty() ) {
 			map = MapFactory.getConcurrentMap( 4 );
 			return true;
 		}

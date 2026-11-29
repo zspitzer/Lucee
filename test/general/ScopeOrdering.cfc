@@ -38,6 +38,24 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				assertEquals( 3, res.count );
 			});
 
+			// The rest of this file cannot reach this shape: every other fixture declares parameters, so its
+			// arguments scope is populated before the closure binds it and takes the wrap branch. An empty
+			// scope takes the other one, and that is where the order goes missing.
+			it( title = "an empty arguments scope keeps order when a closure binds it", body = function( currentSpec ) {
+				var res = emptyBound();
+				assertEquals( 0, res.beforeCount );
+				assertEquals( [ "zzz", "aaa" ], res.afterPuts );
+				assertEquals( "zzz", res.first );
+				assertEquals( "aaa", res.last );
+			});
+
+			// The verdict must track the map, not the constructor's flag: an ordered scope that lost its
+			// order and still answers true is worse than one that answers false, because nothing can detect it.
+			it( title = "an empty arguments scope reports the order it actually keeps", body = function( currentSpec ) {
+				var res = emptyBound();
+				assertEquals( res.isOrdered, res.afterPuts[ 1 ] == "zzz", "isOrdered must match the observed order, keys came back as [#arrayToList( res.afterPuts )#]" );
+			});
+
 		});
 
 		describe( title = "Positional access on arguments", body = function() {
@@ -154,7 +172,38 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			exists1: structKeyExists( arguments, 1 )
 		};
 	}
+	// A zero-argument function so the closure captures an EMPTY arguments scope. The closure stashes that
+	// same scope into the parent's variables — `local` would not work, a closure gets its own.
+	private struct function emptyBound() {
+		var closure = () => {
+			variables.captured = arguments;
+		};
+		var beforeCount = structCount( arguments );
+		closure();
 
+		var bound = variables.captured;
+		structInsert( bound, "zzz", 1 );
+		structInsert( bound, "aaa", 2 );
+
+		var first = "";
+		var last = "";
+		try {
+			first = structKeyFirst( bound );
+			last = structKeyLast( bound );
+		}
+		catch ( any e ) {
+			first = e.message;
+			last = e.message;
+		}
+
+		return {
+			beforeCount: beforeCount,
+			afterPuts: structKeyArray( bound ),
+			isOrdered: structIsOrdered( bound ),
+			first: first,
+			last: last
+		};
+	}
 	private struct function plainView() {
 		var s = {};
 		s.a = 1;
