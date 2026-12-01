@@ -102,7 +102,10 @@ public class KeyImpl implements Collection.Key, Castable, Comparable, Externaliz
 			h = (h * hmult) ^ ht[ch & 0xff];
 			h = (h * hmult) ^ ht[(ch >>> 8) & 0xff];
 		}
-		return h;
+		// 0L is the unused-slot value for a zero-initialised long[], so a real hash must never be it
+		// (KeyValueHolder's delete tail, QueryImpl's column map). HMULT is odd, so every step above
+		// is invertible and 0L is reachable — this is a codomain restriction, not a collision guard.
+		return h == 0L ? 1L : h;
 	}
 
 	@Override

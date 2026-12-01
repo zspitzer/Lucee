@@ -1844,6 +1844,8 @@ public final class QueryImpl implements Query, Objects, QueryResult {
 		int[] indices = new int[capacity];
 		for (int i = 0; i < columnNames.length; i++) {
 			long h = columnNames[i].hash();
+			// not vestigial: Collection.Key is public loader API, and the public constructors take a
+			// caller's Key[], so a foreign hash() can still return 0 and read back as an empty slot
 			if (h == 0) h = 1;
 			int slot = (int) (h >>> 1) & mask;
 			while (hashes[slot] != 0) {
@@ -1870,6 +1872,7 @@ public final class QueryImpl implements Query, Objects, QueryResult {
 		int[] indices = colMapIndices;
 		int mask = hashes.length - 1;
 		long h = key.hash();
+		// ditto buildColumnMap: a foreign hash() of 0 must not probe as an empty slot
 		if (h == 0) h = 1;
 		int slot = (int) (h >>> 1) & mask;
 		while (hashes[slot] != 0) {
