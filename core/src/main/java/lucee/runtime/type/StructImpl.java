@@ -353,6 +353,148 @@ public class StructImpl extends StructSupport {
 		backend.ensureCapacity( capacity );
 	}
 
+	/**
+	 * Fill this struct in bulk. Never returns {@code null}: a struct whose storage cannot take the batch -
+	 * a map-backed type, a holder that has been synced or converted, or one another thread is writing to -
+	 * hands back a batch that routes every {@code put} through {@code setEL}, so the caller writes one loop
+	 * whether or not the fast path fired.
+	 *
+	 * The fast path assumes a single writer and a fill that is finished before anything else touches the
+	 * struct, because the batch writes plain stores into the arrays and publishes with one write to
+	 * {@code count}. A caller that cannot prove that writes through ordinary {@code put}.
+	 */
+	public Batch batch( int count ) {
+		if ( backend instanceof KeyValueHolder ) {
+			KeyValueHolder kv = (KeyValueHolder) backend;
+			KeyValueHolder.Holder x = kv.bulkHolder( count );
+			if ( x != null ) {
+				Batch batch = x.batch;
+				if ( batch == null ) {
+					batch = new Batch( this, kv );
+					x.batch = batch;
+				}
+				batch.target = this;
+				batch.open( x );
+				return batch;
+			}
+			// no presize here: a published holder must not be resized by a fill nobody has committed
+			return new Batch( this, kv );
+		}
+		ensureCapacity( count );
+		return new Batch( this, null );
+	}
+
+	/**
+	 * A bulk fill over a struct. Reused across {@code reset()} on a pooled scope, so taking a batch costs no
+	 * allocation once the holder has been presized.
+	 */
+	public static final class Batch implements AutoCloseable {
+		// re-pointed on every batch(): a pooled holder is handed to a different StructImpl after reset(), and
+		// a cached handle still referencing the old one keeps that struct alive.
+		private StructImpl target;
+		private final KeyValueHolder kv;
+		private KeyValueHolder.Holder x;		// null: fallback mode
+		private Object[] data;
+		private long[] hashes;
+		private int cursor;
+		private boolean committed;
+		private boolean failed;
+
+		Batch( StructImpl target, KeyValueHolder kv ) {
+			this.target = target;
+			this.kv = kv;
+		}
+
+		void open( KeyValueHolder.Holder x ) {
+			this.x = x;
+			this.data = x.data;
+			this.hashes = x.hashes;
+			cursor = 0;
+			committed = false;
+			failed = false;
+		}
+
+		public void put( Collection.Key key, Object value ) {
+			checkUsable();
+			if ( x == null ) {
+				target.setEL( key, value );
+				return;
+			}
+			putFast( key, key.hash(), value );
+		}
+
+		/** The {@code hash} is used on the fast path and ignored in fallback mode, where {@code setEL} hashes the key itself. */
+		public void put( Collection.Key key, long hash, Object value ) {
+			checkUsable();
+			if ( x == null ) {
+				target.setEL( key, value );
+				return;
+			}
+			putFast( key, hash, value );
+		}
+
+		/** Same contract in both modes - a batch is finished once it is committed or discarded. */
+		private void checkUsable() {
+			if ( failed ) throw new IllegalStateException( "this batch was discarded after a failed validation" );
+			if ( committed ) throw new IllegalStateException( "this batch is already committed" );
+		}
+
+		private void putFast( Collection.Key key, long hash, Object value ) {
+			data[ cursor * 2 ] = key;
+			hashes[ cursor ] = hash;
+			data[ cursor * 2 + 1 ] = value;
+			cursor++;
+		}
+
+		/**
+		 * Publish the fill without checking anything. Only valid when the caller can prove the keys are
+		 * distinct - {@code UDFImpl.defineArguments}, where duplicate parameter names are a compile error.
+		 * Keys that arrive from outside the compiler - cgi, url, form, cookie, JSON - must use
+		 * {@link #commitValidated()}, which runs the distinctness pass on every call, in production as well
+		 * as in tests.
+		 */
+		public void commit() {
+			if ( committed || failed ) return;
+			if ( x != null ) kv.commitBulk( x, cursor );
+			// the batch is finished either way, and Holder.batch keeps the handle alive across a pooled
+			// release - leaving target set would hold on to the previous request's scope until the next batch()
+			committed = true;
+			target = null;
+		}
+
+		/**
+		 * Commit only if every hash in the fill is present and distinct. {@code false} means nothing was
+		 * published: the fill is discarded and the struct is empty again, so the caller can rebuild through
+		 * {@code setEL} on the same struct - which is the only thing a scope holding its own reference can do.
+		 */
+		public boolean commitValidated() {
+			if ( committed ) return true;
+			if ( failed ) return false;
+			if ( x == null ) {
+				committed = true;
+				target = null;
+				return true;
+			}
+			if ( !kv.validateBulk( x, cursor ) ) {
+				kv.discardBulk( x, cursor );
+				cursor = 0;
+				failed = true;
+				target = null;
+				return false;
+			}
+			kv.commitBulk( x, cursor );
+			committed = true;
+			target = null;
+			return true;
+		}
+
+		/** Idempotent with {@code commit()}, so a manual commit inside a try-with-resources does not double-publish. */
+		@Override
+		public void close() {
+			commit();
+		}
+	}
+
 	@Override
 	public Collection duplicate(boolean deepCopy) {
 		Struct sct = new StructImpl(getType());

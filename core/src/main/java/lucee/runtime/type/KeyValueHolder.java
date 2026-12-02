@@ -40,7 +40,8 @@ final class KeyValueHolder implements KVBackend {
 		final Object map;				// null until converted
 		volatile int count;
 		volatile int epoch;				// even = stable, odd = a write is in flight
-
+		// the bulk-fill handle, cached so a pooled scope takes a batch at 0 B/op. Only resize clears it.
+		StructImpl.Batch batch;
 		Holder( Object[] data, long[] hashes, int count, int epoch, Object map ) {
 			this.data = data;
 			this.hashes = hashes;
@@ -695,6 +696,68 @@ final class KeyValueHolder implements KVBackend {
 		lock = null;
 	}
 
+	/**
+	 * The target for a bulk fill: the current holder, presized to {@code neededCapacity}.
+	 * {@code null} means "take the ordinary path", which is the answer for a synced holder, a converted
+	 * one, and one another thread is writing to - the batch bypasses {@code owner}/{@code holds}/{@code viaLock},
+	 * so handing out the arrays while someone else owns them would let two writers share a pair.
+	 * A non-empty holder is refused too: the batch fills from slot 0 and publishes {@code count} at the
+	 * end, so opening one on a populated struct would overwrite the front of the pair and orphan the
+	 * entries past the new count. A caller that needs to merge into a populated struct uses {@code setEL}.
+	 */
+	Holder bulkHolder( int neededCapacity ) {
+		if ( synced || h.map != null || owner != null || h.count != 0 ) return null;
+		ensureCapacity( neededCapacity );
+		return h;
+	}
+
+	/** Publish a blind fill. A plain store: the holder was never published, so nothing needs a fence. */
+	void commitBulk( Holder x, int newCount ) {
+		if ( newCount < 0 || newCount > x.hashes.length ) throw new IndexOutOfBoundsException( "bulk fill wrote " + newCount + " entries into a holder of " + x.hashes.length );
+		if ( h != x ) throw new IllegalStateException( "the scope holder was replaced during a bulk fill" );
+		x.count = newCount;
+	}
+
+	/**
+	 * Distinctness over {@code hashes[0..n)}: a slot-indexed table, one compare and one store per entry.
+	 * A 64-bit collision between two different keys reads as a duplicate and costs a rebuild, which is the
+	 * safe direction - the fill is discarded rather than published with a key pair nobody can look up.
+	 */
+	boolean validateBulk( Holder x, int n ) {
+		if ( h != x ) throw new IllegalStateException( "the scope holder was replaced during a bulk fill" );
+		if ( n <= 1 ) return n == 0 || x.hashes[0] != 0L;
+		long[] hs = x.hashes;
+		long[] seen = new long[ Integer.highestOneBit( n ) << 2 ];
+		int mask = seen.length - 1;
+		for ( int i = 0; i < n; i++ ) {
+			long hash = hs[i];
+			if ( hash == 0L ) return false;
+			int slot = (int) ( hash & mask );
+			if ( seen[slot] == hash ) return false;
+			seen[slot] = hash;
+		}
+		return true;
+	}
+
+	/**
+	 * Throw a failed fill away and leave the holder genuinely empty. {@code count == 0} alone is not empty:
+	 * every slot still holds a pair, so the next {@code put} would find no free slot and resize into a full
+	 * array. The batch calls this on a duplicate so a caller can rebuild through {@code setEL} on the same
+	 * struct, which is the only thing a scope that cannot reassign its own reference can do.
+	 */
+	void discardBulk( Holder x, int n ) {
+		long[] hs = x.hashes;
+		Object[] d = x.data;
+		for ( int i = 0; i < n; i++ ) {
+			hs[i] = 0L;
+			d[i * 2] = null;
+			d[i * 2 + 1] = null;
+		}
+		x.count = 0;
+		x.batch = null;
+	}
+
+
 	/** Raise the capacity to at least {@code cap}. The only place capacity grows outside a put. */
 	@Override
 	public void ensureCapacity( int cap ) {
@@ -725,6 +788,7 @@ final class KeyValueHolder implements KVBackend {
 		x.data = nd;
 		x.hashes = nh;
 		x.count = count;
+		x.batch = null;
 	}
 
 	/** The converted holder's answer to {@code get( key )}: {@code NOT_FOUND} when the key is absent. */
