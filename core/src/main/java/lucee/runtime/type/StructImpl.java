@@ -19,6 +19,7 @@
 package lucee.runtime.type;
 
 import java.io.IOException;
+import java.io.ObjectStreamField;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -55,6 +56,14 @@ import lucee.runtime.type.util.StructUtil;
  */
 public class StructImpl extends StructSupport {
 	private static final long serialVersionUID = 1421746759512286393L;
+	/**
+	 * The wire format of Lucee 7, declared by hand so the descriptor Java validates against a stream
+	 * still matches it. Declared as {@code ObjectStreamField[]} - as {@code Object[]} it is ignored and
+	 * Java falls back to reflecting the instance fields, which is exactly what broke 7.x struct streams.
+	 * The order below is the wire order.
+	 */
+	private static final ObjectStreamField[] serialPersistentFields = { new ObjectStreamField( "type", int.class ),
+			new ObjectStreamField( "map", java.util.Map.class ) };
 	public static final int TYPE_LINKED_NOT_SYNC = 100;
 	public static final int TYPE_LINKED_CASESENSITIVE = 256;
 	public static final int TYPE_CASESENSITIVE = 512;
@@ -137,22 +146,51 @@ public class StructImpl extends StructSupport {
 		return new MapBackend( map, type, max );
 	}
 
+	/**
+	 * The two fields Lucee 7 wrote. Snapshot through {@code keys()}/{@code get()}, not the backend, so a
+	 * subclass that overrides the accessors ({@code StructImplString} keeps its own map) still serialises
+	 * what it actually holds. The snapshot is always a JDK map: its concrete class goes on the wire, and a
+	 * Lucee map class ({@code ConcurrentHashMapNullSupportJDK}) is a {@code ClassNotFoundException} on 7.0.
+	 */
 	private void writeObject(java.io.ObjectOutputStream out) throws IOException {
-		out.writeInt(type);
-		Key[] keys = keys();
-		out.writeInt(keys.length);
-		for (Key key: keys) {
-			out.writeObject(key);
-			out.writeObject(get(key, null));
-		}
+		java.io.ObjectOutputStream.PutField fields = out.putFields();
+		fields.put( "type", wireType( type ) );
+		Map<Collection.Key, Object> snapshot = new LinkedHashMap<Collection.Key, Object>();
+		for ( Key key: keys() ) snapshot.put( key, get( key, null ) );
+		fields.put( "map", snapshot );
+		out.writeFields();
+	}
+
+	/** Strip the storage bits a stream must never carry, and restore the legacy bit they stood for. */
+	static int wireType(int type) {
+		int wire = type & ~( TYPE_KV | TYPE_KV_LINKED );
+		if ( wire == 0 ) return ( type & TYPE_KV_LINKED ) != 0 ? Struct.TYPE_LINKED : Struct.TYPE_REGULAR;
+		return wire;
+	}
+
+	/**
+	 * The type a stream is read into: the sanitised wire value, then this build's gate. A stream says
+	 * ordered, synced or case-sensitive - it never says {@code Holder} or {@code Map}.
+	 */
+	static int backendType(int wire) {
+		int base = wireType( wire );
+		if ( !KV_BACKEND ) return base;
+		if ( base == Struct.TYPE_REGULAR ) return TYPE_KV;
+		if ( base == TYPE_LINKED_NOT_SYNC ) return TYPE_KV_LINKED;
+		return base;
 	}
 
 	private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException {
-		type = in.readInt();
-		int n = in.readInt();
-		backend = newBackend(type, Math.max(DEFAULT_INITIAL_CAPACITY, n), -1);
-		for (int i = 0; i < n; i++) {
-			backend.put((Collection.Key) in.readObject(), in.readObject());
+		java.io.ObjectInputStream.GetField fields = in.readFields();
+		int wire = ( (Integer) fields.get( "type", Struct.TYPE_REGULAR ) ).intValue();
+		Map<Collection.Key, Object> map = (Map<Collection.Key, Object>) fields.get( "map", null );
+		int n = map == null ? 0 : map.size();
+		type = backendType( wire );
+		backend = newBackend( type, Math.max( DEFAULT_INITIAL_CAPACITY, n ), -1 );
+		if ( map != null ) {
+			for ( Map.Entry<Collection.Key, Object> entry: map.entrySet() ) {
+				backend.put( entry.getKey(), entry.getValue() );
+			}
 		}
 	}
 
