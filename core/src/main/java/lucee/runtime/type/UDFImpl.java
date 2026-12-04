@@ -157,7 +157,51 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		return castTo(pc, arg, d, index + 1);
 	}
 
-	private void defineArguments(PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs) throws PageException {
+	/**
+	 * The only writer of an argument scope: resolve decides each slot, the fill puts it, commit runs once.
+	 * Mode-blind by contract - {@code batch()} can degrade to {@code x == null}, where {@code put} routes to
+	 * {@code setEL} and {@code commit} is a no-op, so nothing here reads {@code cursor} or calls {@code commitBulk}.
+	 */
+	private static final class Fill {
+		private final StructImpl.Batch batch;
+
+		Fill( Argument newArgs, int argCount ) {
+			this.batch = ( (StructImpl) newArgs ).batch( argCount );
+		}
+
+		void put( Collection.Key key, Object value ) {
+			batch.put( key, value );
+		}
+
+		void commit() {
+			batch.commit();
+		}
+
+		void discard() {
+			batch.discard();
+		}
+	}
+
+	private void defineArguments( PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs, int argCount ) throws PageException {
+		// a positional call reaches here with an empty fill only for a function that declares and receives nothing
+		if ( argCount == 0 ) return;
+		// Distinct by the same argument as the fast lane: declared names are unique (a duplicate parameter is a compile
+		// error) and the ArgumentIntKey fill only runs past funcArgs.length, over keys that increase strictly within
+		// their own set. The two sets cannot intersect because a declared name is an identifier and a positional key is a
+		// numeral. What differs here is only that a cast can throw, which is what the discard arm below is for.
+		Fill fill = new Fill( newArgs, argCount );
+		boolean done = false;
+		try {
+			resolve( pc, funcArgs, args, fill );
+			done = true;
+		}
+		finally {
+			if ( done ) fill.commit();
+			else fill.discard();
+		}
+	}
+
+	private void resolve( PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Fill newArgs ) throws PageException {
 		// define argument scope
 		boolean fns = pc.getFullNullSupport();
 		Object _null = NullSupportHelper.NULL(fns);
@@ -169,12 +213,12 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 				for (int y = i; y < args.length; y++) {
 					rest.appendEL(args[y]);
 				}
-				newArgs.setEL(funcArgs[i].getName(), rest);
+				newArgs.put(funcArgs[i].getName(), rest);
 				return;
 			}
 			// argument defined
 			if (args.length > i && (args[i] != null || fns)) {
-				newArgs.setEL(funcArgs[i].getName(), args[i] == null ? nullOrDefault(pc, funcArgs[i], i, _null) : castToAndClone(pc, funcArgs[i], args[i], i + 1, fns));
+				newArgs.put(funcArgs[i].getName(), args[i] == null ? nullOrDefault(pc, funcArgs[i], i, _null) : castToAndClone(pc, funcArgs[i], args[i], i + 1, fns));
 			}
 			// argument not defined
 			else {
@@ -183,43 +227,51 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 					if (funcArgs[i].isRequired()) {
 						throw new ExpressionException("The parameter [" + funcArgs[i].getName() + "] to function [" + getFunctionName() + "] is required but was not passed in.");
 					}
-					newArgs.setEL(funcArgs[i].getName(), Argument.NULL);
+					newArgs.put(funcArgs[i].getName(), Argument.NULL);
 				}
 				else {
 					// with full null support a null default (e.g. query q=null) stays null, no cast (LDEV-6610)
-					newArgs.setEL(funcArgs[i].getName(), d == null ? null : castTo(pc, funcArgs[i], d, i + 1));
+					newArgs.put(funcArgs[i].getName(), d == null ? null : castTo(pc, funcArgs[i], d, i + 1));
 				}
 			}
 		}
 		for (int i = funcArgs.length; i < args.length; i++) {
-			newArgs.setEL(ArgumentIntKey.init(i + 1), args[i]);
+			newArgs.put(ArgumentIntKey.init(i + 1), args[i]);
 		}
 	}
 
-
-	private void defineArgumentsFast(PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs, int argCount) {
+	private void defineArgumentsFast( PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs, int argCount ) {
 		// same result as defineArguments() for arguments without type, default or required flag
-		boolean fns = pc.getFullNullSupport();
 		// argCount == 0 means no declared args and none passed, so there is nothing to write and opening a Batch would be
 		// a fixed cost against an empty fill
 		if ( argCount == 0 ) return;
-
-		StructImpl.Batch batch = ((StructImpl) newArgs).batch( argCount );
-		for ( int i = 0; i < funcArgs.length; i++ ) {
-			batch.put( funcArgs[ i ].getName(), args.length > i && ( args[ i ] != null || fns ) ? args[ i ] : Argument.NULL );
-		}
-		for ( int i = funcArgs.length; i < args.length; i++ ) {
-			batch.put( ArgumentIntKey.init( i + 1 ), args[ i ] );
-		}
-
+		Fill fill = new Fill( newArgs, argCount );
+		resolveFast( pc, funcArgs, args, fill );
 		// Keys are distinct by construction here: funcArgs names are unique (a duplicate is a compile error) and the
 		// ArgumentIntKey fill only runs for indices past funcArgs.length. validateBulk would allocate a probe table
 		// per argument scope to guard something we already know, so the fill publishes blind. commitValidated()
 		// stays available for callers that cannot prove it.
-		batch.commit();
+		fill.commit();
 	}
 
-	private void defineArguments(PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs) throws PageException {
+	private void resolveFast( PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Fill newArgs ) {
+		boolean fns = pc.getFullNullSupport();
+		for ( int i = 0; i < funcArgs.length; i++ ) {
+			newArgs.put( funcArgs[ i ].getName(), args.length > i && ( args[ i ] != null || fns ) ? args[ i ] : Argument.NULL );
+		}
+		for ( int i = funcArgs.length; i < args.length; i++ ) {
+			newArgs.put( ArgumentIntKey.init( i + 1 ), args[ i ] );
+		}
+	}
+
+	private void defineArguments( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int argCount ) throws PageException {
+		// No batch on this lane. {@code values} is an arbitrary Struct, so entryIterator() can yield two keys that
+		// equal each other (a Map-backed or custom StructSupport), and the walk writes whichever key it was handed -
+		// a distinctness proof is not available here. write through set() and let the scope rule on duplicates.
+		resolveValues( pc, funcArgs, values, newArgs );
+	}
+
+	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs ) throws PageException {
 		// argumentCollection
 		UDFUtil.argumentCollection(values, funcArgs);
 		// print.out(values.size());
@@ -280,6 +332,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		}
 	}
 
+
 	public static Collection.Key toKey(Object obj) {
 		if (obj == null) return null;
 		if (obj instanceof Collection.Key) return (Collection.Key) obj;
@@ -324,8 +377,10 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 		int argCount = argumentCount( args, values );
 		Argument newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
-		if (args != null) defineArguments(pci, getFunctionArguments(), args, newArgs);
-		else defineArguments(pci, getFunctionArguments(), values, newArgs);
+		// no try/finally: only writeCacheItem and _call recycle this scope, and they run on every non-throwing path.
+		// A throw before the first return strands it for the GC - a missed pool return, not a leak.
+		// the same builder _call uses, so this site and getCacheId cannot diverge from the call that fills the scope
+		fillArguments(pci, getFunctionArguments(), args, values, newArgs, argCount);
 
 		Object cachedWithin = getCachedWithin(pc);
 		String cacheId = CacheHandlerCollectionImpl.createId(this, null, newArgs);
@@ -434,18 +489,24 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		if ( args != null ) return Math.max( declared, args.length );
 		return Math.max( declared, values == null ? 0 : values.size() );
 	}
-
-	private void populateArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount) throws PageException {
+	/**
+	 * The one builder of an argument scope. Both {@code _call} and {@code _callCachedWithin} route through here, so
+	 * the scope a cached call caches under is produced by the same code that fills it. Consumes {@code values}: the
+	 * resolve walks read by removing, so a caller that owns its struct duplicates it first (see {@code getCacheId}).
+	 * Fills {@code newArgs} in place and never swaps it, because the caller keeps ownership of the pooled scope and
+	 * owns the recycle.
+	 */
+	private void fillArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount) throws PageException {
 		if (args != null) {
 			if (canUseFastPath && values == null) {
 				defineArgumentsFast(pci, funcArgs, args, newArgs, argCount);
 			}
 			else {
-				defineArguments(pci, funcArgs, args, newArgs);
+				defineArguments(pci, funcArgs, args, newArgs, argCount);
 			}
 		}
 		else {
-			defineArguments(pci, funcArgs, values, newArgs);
+			defineArguments(pci, funcArgs, values, newArgs, argCount);
 		}
 	}
 
@@ -455,7 +516,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		FunctionArgument[] funcArgs = getFunctionArguments();
 		// one count for both the presize and the bulk fill: they must agree, or the fill resizes the holder it
 		// is filling and drops the cached Batch handle along with it
-		int argCount = args != null ? Math.max( funcArgs.length, args.length ) : Math.max( funcArgs.length, values == null ? 0 : values.size() );
+		int argCount = argumentCount( args, values );
 		if ( !existingNewArgs ) newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
 		newArgs.setFunctionArgumentNames(properties.getArgumentsSet());
 		LocalImpl newLocal = pci.getScopeFactory().getLocalInstance();
@@ -505,7 +566,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 			try {
 				if (!existingNewArgs) {
-					populateArguments(pci, funcArgs, args, values, newArgs, argCount);
+					fillArguments(pci, funcArgs, args, values, newArgs, argCount);
 				}
 
 				// Debugger frame support - capture scopes for external debuggers
@@ -797,16 +858,19 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		// build the id from the same argument scope a cached call uses, otherwise cachedWithinFlush/cachedWithinId miss
 		PageContextImpl pc = (PageContextImpl) ThreadLocalPageContext.get();
 		if (pc != null) {
-			Argument newArgs = pc.getScopeFactory().getArgumentInstance( argumentCount( null, arguments instanceof Struct ? (Struct) arguments : null ) );
+			Struct struct = arguments instanceof Struct ? (Struct) arguments : null;
+			int count = argumentCount( null, struct );
+			Argument newArgs = pc.getScopeFactory().getArgumentInstance( count );
 			try {
 				if (arguments instanceof Struct) {
-					defineArguments(pc, getFunctionArguments(), (Struct) Duplicator.duplicate(arguments, false), newArgs);
+					// the duplicate stays here, not in fillArguments: this struct is the caller's, and the fill reads by removing
+					fillArguments(pc, getFunctionArguments(), null, (Struct) Duplicator.duplicate(arguments, false), newArgs, count );
 					return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 				}
 				if (Decision.isCastableToArray(arguments)) {
 					Object[] arr = Caster.toNativeArray(arguments, null);
 					if (arr != null) {
-						defineArguments(pc, getFunctionArguments(), arr, newArgs);
+						fillArguments(pc, getFunctionArguments(), arr, null, newArgs, argumentCount( arr, null ));
 						return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 					}
 				}

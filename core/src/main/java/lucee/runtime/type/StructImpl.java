@@ -550,6 +550,16 @@ public class StructImpl extends StructSupport {
 			return true;
 		}
 
+		/** Abandon the fill. {@code reset()} clears only up to {@code count}, so a throwing resolve would leave its
+		 * slots pinned in a pooled scope unless they are cleared up to {@code cursor} here. */
+		public void discard() {
+			if ( committed || failed ) return;
+			if ( x != null ) kv.discardBulk( x, cursor );
+			cursor = 0;
+			failed = true;
+			target = null;
+		}
+
 		/** Idempotent with {@code commit()}, so a manual commit inside a try-with-resources does not double-publish. */
 		@Override
 		public void close() {
