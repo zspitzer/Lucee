@@ -79,6 +79,14 @@ public class StructImpl extends StructSupport {
 	public static final int DEFAULT_TYPE;
 	public static final boolean KV_BACKEND;
 
+	/**
+	 * Turn every blind {@code commit()} into a validated one and throw when the keys were not distinct.
+	 * Permanently off in production: it exists so a test JVM can assert the distinctness proofs the call
+	 * sites carry, over the whole CFML suite instead of one hand-written case. A system property rather
+	 * than an {@code assert} because the test JVM runs without {@code -ea}.
+	 */
+	private static final boolean VALIDATE_BATCH = Caster.toBooleanValue( SystemUtil.getSystemPropOrEnvVar( "lucee.scope.batch.validate", "false" ), false );
+
 	static {
 		DEFAULT_TYPE = StructNew.toType(SystemUtil.getSystemPropOrEnvVar("lucee.struct.type", null), TYPE_SYNC);
 		KV_BACKEND = Caster.toBooleanValue(SystemUtil.getSystemPropOrEnvVar("lucee.scope.kvbackend", "true"), true);
@@ -486,12 +494,24 @@ public class StructImpl extends StructSupport {
 
 		/**
 		 * Publish the fill without checking anything. Only valid when the caller can prove the keys are
-		 * distinct - {@code UDFImpl.defineArguments}, where duplicate parameter names are a compile error.
-		 * Keys that arrive from outside the compiler - cgi, url, form, cookie, JSON - must use
-		 * {@link #commitValidated()}, which runs the distinctness pass on every call, in production as well
-		 * as in tests.
+		 * distinct, and every production call site states that proof rather than delegating it here.
+		 *
+		 * A fill is distinct by construction in two cases: declared argument names, where a duplicate
+		 * parameter name is a compile error, and a struct source, where the keys are a map's keys before
+		 * the fill sees them. The one collision left is a positional key renamed onto a declared name,
+		 * which the caller de-aliases as it fills. A source that cannot make that claim - a raw
+		 * {@code java.util.Map} through the extension axis, where {@code Caster.toKey} collapses
+		 * {@code Integer 1} and {@code String "1"} onto the same key - makes its keys distinct before it
+		 * puts them, instead of paying for a validation pass on every other call site.
+		 *
+		 * {@code lucee.scope.batch.validate} swaps this for a validated commit so a test JVM asserts those
+		 * proofs under the whole CFML suite. It is never set in production.
 		 */
 		public void commit() {
+			if ( VALIDATE_BATCH ) {
+				if ( !commitValidated() ) throw new IllegalStateException( "batch keys were not distinct" );
+				return;
+			}
 			if ( committed || failed ) return;
 			if ( x != null ) kv.commitBulk( x, cursor );
 			// the batch is finished either way, and Holder.batch keeps the handle alive across a pooled
@@ -504,6 +524,10 @@ public class StructImpl extends StructSupport {
 		 * Commit only if every hash in the fill is present and distinct. {@code false} means nothing was
 		 * published: the fill is discarded and the struct is empty again, so the caller can rebuild through
 		 * {@code setEL} on the same struct - which is the only thing a scope holding its own reference can do.
+		 *
+		 * Not a production path. Distinctness is proved at the call site and published through
+		 * {@link #commit()}; this exists so a test can assert the proof, directly or through
+		 * {@code lucee.scope.batch.validate} which routes every {@code commit()} here.
 		 */
 		public boolean commitValidated() {
 			if ( committed ) return true;

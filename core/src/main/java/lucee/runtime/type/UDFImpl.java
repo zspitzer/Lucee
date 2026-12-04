@@ -196,16 +196,27 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		}
 	}
 
-	private void defineArgumentsFast(PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs) {
+
+	private void defineArgumentsFast(PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs, int argCount) {
 		// same result as defineArguments() for arguments without type, default or required flag
 		boolean fns = pc.getFullNullSupport();
-		for (int i = 0; i < funcArgs.length; i++) {
-			if (args.length > i && (args[i] != null || fns)) newArgs.setEL(funcArgs[i].getName(), args[i]);
-			else newArgs.setEL(funcArgs[i].getName(), Argument.NULL);
+		// argCount == 0 means no declared args and none passed, so there is nothing to write and opening a Batch would be
+		// a fixed cost against an empty fill
+		if ( argCount == 0 ) return;
+
+		StructImpl.Batch batch = ((StructImpl) newArgs).batch( argCount );
+		for ( int i = 0; i < funcArgs.length; i++ ) {
+			batch.put( funcArgs[ i ].getName(), args.length > i && ( args[ i ] != null || fns ) ? args[ i ] : Argument.NULL );
 		}
-		for (int i = funcArgs.length; i < args.length; i++) {
-			newArgs.setEL(ArgumentIntKey.init(i + 1), args[i]);
+		for ( int i = funcArgs.length; i < args.length; i++ ) {
+			batch.put( ArgumentIntKey.init( i + 1 ), args[ i ] );
 		}
+
+		// Keys are distinct by construction here: funcArgs names are unique (a duplicate is a compile error) and the
+		// ArgumentIntKey fill only runs for indices past funcArgs.length. validateBulk would allocate a probe table
+		// per argument scope to guard something we already know, so the fill publishes blind. commitValidated()
+		// stays available for callers that cannot prove it.
+		batch.commit();
 	}
 
 	private void defineArguments(PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs) throws PageException {
@@ -311,7 +322,8 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	private Object _callCachedWithin(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 
-		Argument newArgs = pci.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, values == null ? 0 : values.size() ) );
+		int argCount = argumentCount( args, values );
+		Argument newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
 		if (args != null) defineArguments(pci, getFunctionArguments(), args, newArgs);
 		else defineArguments(pci, getFunctionArguments(), values, newArgs);
 
@@ -412,10 +424,21 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		}
 	}
 
-	private void populateArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs) throws PageException {
+	/**
+	 * The one place the presize is counted, so it cannot disagree with the fill that follows it. A positional call
+	 * counts {@code args.length}, a struct call counts {@code values.size()}, and either is an upper bound on the slots
+	 * written, which is what lets the cursor survive the fill.
+	 */
+	private int argumentCount( Object[] args, Struct values ) {
+		int declared = getFunctionArguments().length;
+		if ( args != null ) return Math.max( declared, args.length );
+		return Math.max( declared, values == null ? 0 : values.size() );
+	}
+
+	private void populateArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount) throws PageException {
 		if (args != null) {
 			if (canUseFastPath && values == null) {
-				defineArgumentsFast(pci, funcArgs, args, newArgs);
+				defineArgumentsFast(pci, funcArgs, args, newArgs, argCount);
 			}
 			else {
 				defineArguments(pci, funcArgs, args, newArgs);
@@ -429,7 +452,11 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	private Object _call(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, Argument newArgs) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 		boolean existingNewArgs = newArgs != null;
-		if (!existingNewArgs) newArgs = pci.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, values == null ? 0 : values.size() ) );
+		FunctionArgument[] funcArgs = getFunctionArguments();
+		// one count for both the presize and the bulk fill: they must agree, or the fill resizes the holder it
+		// is filling and drops the cached Batch handle along with it
+		int argCount = args != null ? Math.max( funcArgs.length, args.length ) : Math.max( funcArgs.length, values == null ? 0 : values.size() );
+		if ( !existingNewArgs ) newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
 		newArgs.setFunctionArgumentNames(properties.getArgumentsSet());
 		LocalImpl newLocal = pci.getScopeFactory().getLocalInstance();
 
@@ -478,7 +505,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 			try {
 				if (!existingNewArgs) {
-					populateArguments(pci, getFunctionArguments(), args, values, newArgs);
+					populateArguments(pci, funcArgs, args, values, newArgs, argCount);
 				}
 
 				// Debugger frame support - capture scopes for external debuggers
@@ -770,7 +797,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		// build the id from the same argument scope a cached call uses, otherwise cachedWithinFlush/cachedWithinId miss
 		PageContextImpl pc = (PageContextImpl) ThreadLocalPageContext.get();
 		if (pc != null) {
-			Argument newArgs = pc.getScopeFactory().getArgumentInstance( Math.max( getFunctionArguments().length, arguments instanceof Struct ? arguments.size() : 0 ) );
+			Argument newArgs = pc.getScopeFactory().getArgumentInstance( argumentCount( null, arguments instanceof Struct ? (Struct) arguments : null ) );
 			try {
 				if (arguments instanceof Struct) {
 					defineArguments(pc, getFunctionArguments(), (Struct) Duplicator.duplicate(arguments, false), newArgs);
