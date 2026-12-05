@@ -17,4 +17,14 @@ component accessors="true" {
 		return { a: arguments.a, calls: variables.calls };
 	}
 
+	// mid-fill visibility on an implicit component method: the default reads an earlier declared
+	// argument. Broken by the resolve/fill split, which defers publication to commit().
+	function earlier( a, b = a ) {
+		return arguments.b;
+	}
+
+	function scopeEarlier( a, b = arguments.a ) {
+		return arguments.b;
+	}
+
 }

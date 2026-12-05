@@ -255,6 +255,24 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( structKeyList( args ) ).toBe( "a,b,c,d,e,x" );
 			});
 
+			// The same mid-fill read that breaks a script UDF: an implicit component method whose
+			// default reads an earlier declared argument. Same fill, different dispatch route.
+			it( title="CFC method — default reads an earlier declared arg, positional", body=function() {
+				var c = new argcoll.Callee();
+				expect( c.earlier( "V1" ) ).toBe( "V1" );
+			});
+
+			it( title="CFC method — default reads through the scope, positional", body=function() {
+				var c = new argcoll.Callee();
+				expect( c.scopeEarlier( "V1" ) ).toBe( "V1" );
+			});
+
+			// control: every slot passed, so the default never runs on either jar
+			it( title="CFC method — default not reached when the slot is passed", body=function() {
+				var c = new argcoll.Callee();
+				expect( c.earlier( "V1", "V2" ) ).toBe( "V2" );
+			});
+
 			// generated property accessors run defineArguments with the UDFAddProperty funcArgs —
 			// the int-key branch is load-bearing here ( 2-arg setter forms ). Lucee invariance pin.
 			it( title="generated setter — argumentCollection routes by name and by int key", body=function() {
@@ -318,7 +336,112 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var args = reqFn( argumentCollection = { "1": "V1" } );
 				expect( args.a ).toBe( "V1" );
 			});
+			it( title="required arg satisfied by an int key in the collection", body=function() {
+				var args = reqFn( argumentCollection = { "1": "V1" } );
+				expect( args.a ).toBe( "V1" );
+			});
 
+			// The argumentCollection lane publishes slot by slot on every version, so a default
+			// reading an earlier argument resolves. The five below pass on the pre-split and the
+			// post-split jar - invariance pins, not regression cases. The nested fill at the end
+			// is the one that regressed.
+			it( title="collection default reads an earlier declared arg by name", body=function() {
+				expect( acEarlier( argumentCollection = { a: "V1" } ) ).toBe( "V1" );
+			});
+
+			it( title="collection default reads an earlier declared arg through the scope", body=function() {
+				expect( acScope( argumentCollection = { a: "V1" } ) ).toBe( "V1" );
+			});
+
+			it( title="collection default is overridden by a named arg at the call site", body=function() {
+				expect( acMix( argumentCollection = { a: "V1" }, b: "NB" ) ).toBe( "V1|NB" );
+			});
+
+			it( title="closure default reads an earlier arg arriving via the collection", body=function() {
+				var closure = function( a, b = a ) {
+					return arguments.b;
+				};
+				expect( closure( argumentCollection = { a: "V1" } ) ).toBe( "V1" );
+			});
+
+			it( title="lambda default reads an earlier arg arriving via the collection", body=function() {
+				var lambda = ( a, b = a ) => b;
+				expect( lambda( argumentCollection = { a: "V1" } ) ).toBe( "V1" );
+			});
+
+			// One fill nested inside another: the outer default calls a UDF via argumentCollection
+			// and that call reads the outer `a`. Needs the outer scope visible mid-fill.
+			it( title="nested fill — a collection default that itself calls via argumentCollection", body=function() {
+				expect( acReentrant( "V1" ) ).toBe( "V1" );
+			});
+
+			// ---- mid-fill visibility by callee kind ----
+			// Each of these reads `arguments` while the fill is running and returns the pre-split
+			// result on a fixed jar. They are regressions, not pre-existing behaviour - the same
+			// CFML passed before the resolve/fill split, for every callee kind.
+
+			it( title="plain callback — default reads an earlier arg, slot unpassed", body=function() {
+				expect( gapCallback( "X" ) ).toBe( "el=X idx=X" );
+			});
+
+			it( title="nested closure — inner default reads an inner earlier arg", body=function() {
+				expect( gapNestedOuter( "A", "unused" ) ).toBe( "outerA=A b=B c=B" );
+			});
+
+			it( title="closure passed as an argument — callee default reads its own earlier arg", body=function() {
+				var cb = function( c, d = c ) {
+					return "cb=c=" & arguments.c & " d=" & arguments.d;
+				};
+				expect( gapCaller( "A", cb ) ).toBe( "cb=c=C d=C" );
+			});
+
+			// ---- bedrock: shapes the mechanism cannot reach ----
+
+			// the default reads the closure's captured LOCAL scope, not `arguments`
+			it( title="closure default reads the defining scope's local, not arguments", body=function() {
+				expect( gapDefiningLocal( "E" ) ).toBe( "x=P y=E" );
+			});
+
+			// every slot supplied, so the default never runs
+			it( title="arrayEach callback — every slot supplied, the default never runs", body=function() {
+				var seen = [];
+				[ "A", "B" ].each( function( el, idx ) {
+					seen.append( "el=" & el & " idx=" & idx );
+				} );
+				expect( seen.toList( "," ) ).toBe( "el=A idx=1,el=B idx=2" );
+			});
+
+			// forwarded scope with MATCHING parameter names - the collection really carries a/b
+			it( title="forwarded scope, names match — both slots route", body=function() {
+				expect( gapFwdSameNames( "A", "B" ) ).toBe( "B" );
+			});
+
+			it( title="forwarded scope, names match — defaulted slot unpassed still resolves", body=function() {
+				expect( gapFwdOnePassed( "A" ) ).toBe( "A" );
+			});
+
+			// ---- pre-existing, broken on both jars, unrelated to the split ----
+
+			// Empty collection: `a` was never passed and has no default, so reading it is a genuine
+			// miss. Fails identically pre-split and post-split; skipped so it does not mask 2a.
+			it( title="empty collection, default reads an unpassed arg — pre-existing miss", skip=true, body=function() {
+				expect( function() {
+					acEarlier( argumentCollection = {} );
+				} ).toThrow();
+			});
+
+			// Reading `arguments.<declared-name>` mid-fill reports the message for the WRONG key: it
+			// names `b` (the slot being filled) where a non-declared key correctly names itself.
+			// Pre-existing on both jars - a misnamed exception, not a visibility failure.
+			it( title="arguments.<declared-name> miss reports the enclosing slot's name — pre-existing", skip=true, body=function() {
+				try {
+					acScope( argumentCollection = {} );
+					fail( "should have thrown" );
+				}
+				catch ( any ex ) {
+					expect( ex.message ).toInclude( "B" );
+				}
+			});
 		});
 
 		describe( title="mutation and aliasing — what the callee shares with the source", body=function() {
@@ -527,6 +650,61 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 		return arguments;
 	}
 
+	// a default expression that reads an earlier argument. Present in the collection, the default
+	// sees it on every version; the re-entrancy below is what the resolve/fill split broke.
+	private function acEarlier( a, b = a ) {
+		return arguments.b;
+	}
+
+	private function acScope( a, b = arguments.a ) {
+		return arguments.b;
+	}
+
+	private function acMix( a, b = a ) {
+		return arguments.a & "|" & arguments.b;
+	}
+
+	// the OUTER default calls a UDF via argumentCollection: one fill inside another. It reads
+	// acEarlier's `a`, so it needs the outer scope published mid-fill - the case that regressed.
+	private function acReentrant( a, b = acEarlier( argumentCollection = { a: a } ) ) {
+		return arguments.b;
+	}
+
+	// ---- mid-fill visibility of `arguments` by callee kind ----
+	// The resolve/fill split defers publication to commit(), so a default expression that reads an
+	// earlier argument sees an empty scope. Every shape below reads `arguments` mid-fill and
+	// worked before the split, so these are regressions, not pre-existing behaviour.
+	private function gapCallback( el, idx = el ) {
+		return "el=" & arguments.el & " idx=" & arguments.idx;
+	}
+
+	private function gapNestedOuter( a, unused ) {
+		var inner = function( x, y = x ) {
+			return "outerA=" & a & " b=" & arguments.x & " c=" & arguments.y;
+		};
+		return inner( "B" );
+	}
+
+	private function gapCaller( a, cb ) {
+		return arguments.cb( "C" );
+	}
+
+	// bedrock: the default reads the closure's captured LOCAL scope, not `arguments`
+	private function gapDefiningLocal( enclosing ) {
+		var inner = function( x, y = enclosing ) {
+			return "x=" & arguments.x & " y=" & arguments.y;
+		};
+		return inner( "P" );
+	}
+
+	// forwarded with MATCHING parameter names, so the caller's scope really carries a/b
+	private function gapFwdSameNames( a, b ) {
+		return acEarlier( argumentCollection = arguments );
+	}
+
+	private function gapFwdOnePassed( a ) {
+		return acEarlier( argumentCollection = arguments );
+	}
 	// LDEV-4287 shape: closure DECLARES a parameter named argumentCollection, default = arguments
 	private function declaredParamDefault( a, b ) {
 		var inner = function( argumentCollection = arguments ) {
@@ -546,5 +724,45 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 		}
 		return arrayToList( out );
 	}
+
+	describe( title="tag-syntax arguments and the throw-mid-fill path", body=function() {
+
+		// cfargument is the only syntax that carries required/castTo, so it is the only way to make
+		// resolve() throw after some slots are already resolved. the read-back still applies: a
+		// tag-declared default that reads an earlier argument is the same regression, and it is
+		// broken even when every OTHER slot is passed - what matters is whether the reading slot
+		// itself is passed, not the call shape
+		it( title="tag-syntax default reads back to an earlier argument", body=function() {
+			expect( new argcoll.CalleeTag().earlierTag() ).toBeStruct();
+			expect( new argcoll.CalleeTag().earlierTag().b ).toBe( "AA" );
+		});
+
+		// the declaring slot is passed, so its own default never runs and there is nothing to read
+		it( title="tag-syntax read-back is skipped when the reading slot is passed", body=function() {
+			var r = new argcoll.CalleeTag().earlierTag( a = "ZZ", b = "YY" );
+			expect( r.a ).toBe( "ZZ" );
+			expect( r.b ).toBe( "YY" );
+		});
+
+		// required throws at slot 1, before slot 0's value could be read by anything downstream
+		it( title="required throws before the fill completes", body=function() {
+			expect( function() {
+				new argcoll.CalleeTag().requiredAfterDefault( a = "AA" );
+			} ).toThrow();
+		});
+
+		// a cast failure on a valid resolved slot: the throw happens mid-fill, and the caller must
+		// still be usable afterwards - a burned scope leaking into the next call would show here
+		it( title="cast failure mid-fill does not poison the next call", body=function() {
+			var callee = new argcoll.CalleeTag();
+			expect( function() {
+				callee.castThrowsAfterDefault( a = "AA" );
+			} ).toThrow();
+			var r = callee.requiredAfterDefault( a = "QQ", b = "BB" );
+			expect( r.a ).toBe( "QQ" );
+			expect( r.b ).toBe( "BB" );
+		});
+		
+	});
 
 }

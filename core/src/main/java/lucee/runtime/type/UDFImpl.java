@@ -161,6 +161,8 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	 * The only writer of an argument scope: resolve decides each slot, the fill puts it, commit runs once.
 	 * Mode-blind by contract - {@code batch()} can degrade to {@code x == null}, where {@code put} routes to
 	 * {@code setEL} and {@code commit} is a no-op, so nothing here reads {@code cursor} or calls {@code commitBulk}.
+	 * {@code publishSlot} is the one thing it forwards that touches the fill's progress, and only through
+	 * {@link StructImpl.Batch#publishSlot()} - it exists so a default expression can read the slots already resolved.
 	 */
 	private static final class Fill {
 		private final StructImpl.Batch batch;
@@ -171,6 +173,10 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 		void put( Collection.Key key, Object value ) {
 			batch.put( key, value );
+		}
+
+		void publishSlot() {
+			batch.publishSlot();
 		}
 
 		void commit() {
@@ -214,11 +220,13 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 					rest.appendEL(args[y]);
 				}
 				newArgs.put(funcArgs[i].getName(), rest);
+				newArgs.publishSlot();
 				return;
 			}
 			// argument defined
 			if (args.length > i && (args[i] != null || fns)) {
 				newArgs.put(funcArgs[i].getName(), args[i] == null ? nullOrDefault(pc, funcArgs[i], i, _null) : castToAndClone(pc, funcArgs[i], args[i], i + 1, fns));
+				newArgs.publishSlot();
 			}
 			// argument not defined
 			else {
@@ -228,15 +236,18 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 						throw new ExpressionException("The parameter [" + funcArgs[i].getName() + "] to function [" + getFunctionName() + "] is required but was not passed in.");
 					}
 					newArgs.put(funcArgs[i].getName(), Argument.NULL);
+					newArgs.publishSlot();
 				}
 				else {
 					// with full null support a null default (e.g. query q=null) stays null, no cast (LDEV-6610)
 					newArgs.put(funcArgs[i].getName(), d == null ? null : castTo(pc, funcArgs[i], d, i + 1));
+					newArgs.publishSlot();
 				}
 			}
 		}
 		for (int i = funcArgs.length; i < args.length; i++) {
 			newArgs.put(ArgumentIntKey.init(i + 1), args[i]);
+			newArgs.publishSlot();
 		}
 	}
 

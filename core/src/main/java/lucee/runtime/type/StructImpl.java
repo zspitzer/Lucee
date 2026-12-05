@@ -550,14 +550,27 @@ public class StructImpl extends StructSupport {
 			return true;
 		}
 
-		/** Abandon the fill. {@code reset()} clears only up to {@code count}, so a throwing resolve would leave its
-		 * slots pinned in a pooled scope unless they are cleared up to {@code cursor} here. */
+		/** Abandon the fill, leaving the holder genuinely empty. Clears up to {@code cursor} rather than {@code count}
+		 * because a fill can discard before it published anything, and nulls {@code x.batch} so the next fill on this
+		 * holder starts at a fresh {@code cursor} - which is what makes a stale cursor unable to outlive a discard. */
 		public void discard() {
 			if ( committed || failed ) return;
 			if ( x != null ) kv.discardBulk( x, cursor );
 			cursor = 0;
 			failed = true;
 			target = null;
+		}
+
+		/**
+		 * Expose the fill to readers at the current cursor. Only valid on an unbound holder, where no other
+		 * thread has loaded it: {@code count} is a plain store and the ordinary unbound append publishes one
+		 * slot at a time the same way ({@code putHolder}'s {@code x.count = n + 1}), so per-slot publish adds
+		 * no ordering the write path does not already lack. The cost is that a fill which escapes mid-way is
+		 * visible while its arrays are only partly written - deliberate, because the alternative is an
+		 * argument scope a default expression cannot read.
+		 */
+		void publishSlot() {
+			if ( x != null ) x.count = cursor;
 		}
 
 		/** Idempotent with {@code commit()}, so a manual commit inside a try-with-resources does not double-publish. */
