@@ -19,6 +19,7 @@ import lucee.transformer.bytecode.expression.ExpressionBase;
 import lucee.transformer.bytecode.util.ExpressionUtil;
 import lucee.transformer.bytecode.util.Types;
 import lucee.transformer.expression.Expression;
+import lucee.transformer.expression.literal.LitString;
 import lucee.transformer.expression.var.Argument;
 import lucee.transformer.expression.var.Func;
 import lucee.transformer.expression.var.NamedArgument;
@@ -28,9 +29,9 @@ public final class Call extends ExpressionBase implements Func {
 	// Object getFunction (PageContext,Object,Object[])
 	private final static Method GET_FUNCTION_KEY = new Method("getFunction", Types.OBJECT, new Type[] { Types.PAGE_CONTEXT, Types.OBJECT, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (PageContext,Object,Object[])
+	// Object getFunctionWithNamedValues (PageContext,Object,Object[],int acIndex)
 	private final static Method GET_FUNCTION_WITH_NAMED_ARGS_KEY = new Method("getFunctionWithNamedValues", Types.OBJECT,
-			new Type[] { Types.PAGE_CONTEXT, Types.OBJECT, Types.OBJECT_ARRAY });
+			new Type[] { Types.PAGE_CONTEXT, Types.OBJECT, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
 	private Expression expr;
 	private List<Argument> args = new ArrayList<Argument>();
@@ -55,9 +56,23 @@ public final class Call extends ExpressionBase implements Func {
 
 		ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, args.toArray(new Expression[args.size()]));
 
-		ga.invokeStatic(Types.PAGE_CONTEXT_UTIL, namedArgs(bc) ? GET_FUNCTION_WITH_NAMED_ARGS_KEY : GET_FUNCTION_KEY);
-
+		boolean named = namedArgs(bc);
+		if (named) ga.push(getAcIndex());
+		ga.invokeStatic(Types.PAGE_CONTEXT_UTIL, named ? GET_FUNCTION_WITH_NAMED_ARGS_KEY : GET_FUNCTION_KEY);
 		return Types.OBJECT;
+	}
+
+	private int getAcIndex() {
+		for (int i = 0; i < args.size(); i++) {
+			Argument arg = args.get(i);
+			if (arg instanceof NamedArgument) {
+				Expression name = ((NamedArgument) arg).getName();
+				if (name instanceof LitString) {
+					if ("argumentCollection".equalsIgnoreCase(((LitString) name).getString())) return i;
+				}
+			}
+		}
+		return -1;
 	}
 
 	private boolean namedArgs(BytecodeContext bc) throws TransformerException {

@@ -286,6 +286,11 @@ public final class PageContextUtil {
 		return Caster.toFunction(coll).callWithNamedValues(pc, Caster.toFunctionValues(args), true);
 	}
 
+	// FUTURE add to loader
+	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args, int acIndex) throws PageException {
+		return getFunctionWithNamedValues(pc, coll, args);
+	}
+
 	public static boolean hasDebugOptions(PageContext pc, int option) {
 		pc = ThreadLocalPageContext.get(pc);
 		if (pc instanceof PageContextImpl) return ((PageContextImpl) pc).hasDebugOptions(option);

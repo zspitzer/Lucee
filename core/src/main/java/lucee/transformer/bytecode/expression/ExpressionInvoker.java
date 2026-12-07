@@ -57,9 +57,9 @@ public final class ExpressionInvoker extends ExpressionBase implements Invoker {
 	// Object getFunction (Object,String,Object[])
 	private final static Method GET_FUNCTION = new Method("getFunction", Types.OBJECT, new Type[] { Types.OBJECT, Types.STRING, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (Object,String,Object[])
+	// Object getFunctionWithNamedValues (Object,String,Object[],int acIndex)
 	private final static Method GET_FUNCTION_WITH_NAMED_ARGS = new Method("getFunctionWithNamedValues", Types.OBJECT,
-			new Type[] { Types.OBJECT, Types.STRING, Types.OBJECT_ARRAY });
+			new Type[] { Types.OBJECT, Types.STRING, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
 	private Expression expr;
 	private List<Member> members = new ArrayList<Member>();
@@ -77,12 +77,16 @@ public final class ExpressionInvoker extends ExpressionBase implements Invoker {
 		Type rtn = Types.OBJECT;
 		int count = members.size();
 
+		boolean needsImplCast = false;
+		for (Member m: members) {
+			if (m instanceof UDF && ((UDF) m).hasNamedArgs()) { needsImplCast = true; break; }
+		}
 		for (int i = 0; i < count; i++) {
 			adapter.loadArg(0);
+			if (needsImplCast) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);
 		}
 
 		expr.writeOut(bc, Expression.MODE_REF);
-
 		for (int i = 0; i < count; i++) {
 			Member member = members.get(i);
 
@@ -100,9 +104,14 @@ public final class ExpressionInvoker extends ExpressionBase implements Invoker {
 				udf.getName().writeOut(bc, MODE_REF);
 				ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, udf.getArguments());
 
-				adapter.invokeVirtual(Types.PAGE_CONTEXT, udf.hasNamedArgs() ? GET_FUNCTION_WITH_NAMED_ARGS : GET_FUNCTION);
+				if (udf.hasNamedArgs()) {
+					adapter.push(udf.getAcIndex());
+					adapter.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS);
+				}
+				else {
+					adapter.invokeVirtual(Types.PAGE_CONTEXT, GET_FUNCTION);
+				}
 				rtn = Types.OBJECT;
-
 			}
 		}
 

@@ -111,7 +111,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 			new Method("getFunction2", Types.OBJECT, new Type[] { Types.OBJECT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Types.OBJECT }) };
 	// Object getFunctionWithNamedValues (Object,String,Object[])
 	private final static Method[] GET_FUNCTION_WITH_NAMED_ARGS = new Method[] {
-			new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY }),
+			new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Types.INT_VALUE }),
 			new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Types.OBJECT }),
 			new Method("getFunctionWithNamedValues2", Types.OBJECT, new Type[] { Types.OBJECT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Types.OBJECT }) };
 
@@ -382,6 +382,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 			c++;
 			adapter.loadArg(0);
 			if (member.getSafeNavigated() && member instanceof UDF) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);
+			else if (member instanceof UDF && ((UDF) member).hasNamedArgs()) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);
 		}
 
 		Type rtn = _writeOutFirst(bc, (members.get(0)), mode, count == 1, doOnlyScope, null, null);
@@ -833,7 +834,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 		// pc.getFunction (Object,String,Object[])
 		// pc.getFunctionWithNamedValues (Object,String,Object[])
 		adapter.loadArg(0);
-		if (udf.getSafeNavigated()) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);// FUTURE remove if no longer necessary to have PageContextImpl
+		if (udf.getSafeNavigated() || udf.hasNamedArgs()) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);// FUTURE remove if no longer necessary to have PageContextImpl
 
 		if (!doOnlyScope) adapter.loadArg(0);
 		Type rtn = TypeScope.invokeScope(adapter, scope);
@@ -866,8 +867,14 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 			}
 		}
 		else type = TWO;
-		bc.getAdapter().invokeVirtual(udf.getSafeNavigated() ? Types.PAGE_CONTEXT_IMPL : Types.PAGE_CONTEXT,
-				udf.hasNamedArgs() ? GET_FUNCTION_WITH_NAMED_ARGS[type] : GET_FUNCTION[type]);
+		GeneratorAdapter ga = bc.getAdapter();
+		if (udf.hasNamedArgs()) {
+			if (type == TWO) ga.push(udf.getAcIndex());
+			ga.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS[type]);
+		}
+		else {
+			ga.invokeVirtual(udf.getSafeNavigated() ? Types.PAGE_CONTEXT_IMPL : Types.PAGE_CONTEXT, GET_FUNCTION[type]);
+		}
 		return Types.OBJECT;
 	}
 

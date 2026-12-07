@@ -19,6 +19,7 @@
 package lucee.transformer.bytecode.expression.var;
 
 import lucee.transformer.expression.Expression;
+import lucee.transformer.expression.literal.LitString;
 import lucee.transformer.expression.var.Argument;
 import lucee.transformer.expression.var.Func;
 import lucee.transformer.expression.var.Member;
@@ -129,5 +130,23 @@ public abstract class FunctionMember implements NamedMember, Member, Func {
 	@Override
 	public boolean isOptional() {
 		return optional;
+	}
+
+	/**
+	 * Returns the index of the argumentCollection named argument, or -1 if absent.
+	 * Only literal names are matched — dynamic names (#var#=x) return -1 and fall back to the probe.
+	 */
+	public int getAcIndex() {
+		if (!_hasNamedArgs) return -1;
+		for (int i = 0; i < arguments.length; i++) {
+			Argument arg = arguments[i];
+			if (arg instanceof NamedArgument) {
+				Expression name = ((NamedArgument) arg).getName();
+				if (name instanceof LitString) {
+					if ("argumentCollection".equalsIgnoreCase(((LitString) name).getString())) return i;
+				}
+			}
+		}
+		return -1;
 	}
 }

@@ -88,8 +88,8 @@ public class Assign extends ExpressionBase {
 	// Object getFunction (Object,String,Object[])
 	private final static Method GET_FUNCTION_KEY = new Method("getFunction", Types.OBJECT, new Type[] { Types.OBJECT, CK, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (Object,String,Object[])
-	private final static Method GET_FUNCTION_WITH_NAMED_ARGS_KEY = new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, CK, Types.OBJECT_ARRAY });
+	// Object getFunctionWithNamedValues (Object,Key,Object[],int acIndex)
+	private final static Method GET_FUNCTION_WITH_NAMED_ARGS_KEY = new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, CK, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
 	private static final Method DATA_MEMBER_INIT = new Method("<init>", Types.VOID, new Type[] { Types.INT_VALUE, Types.INT_VALUE, Types.OBJECT });
 
@@ -196,6 +196,7 @@ public class Assign extends ExpressionBase {
 			}
 			// LDEV-1329: the pc loaded last is consumed by the first member
 			else if (createsArray(startIndex + count - 1 - i)) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);
+			else if (hasNamedArgsUDF(i)) adapter.checkCast(Types.PAGE_CONTEXT_IMPL);
 		}
 		rtn = _writeOutFirst(bc, (variable.getMembers().get(0)), mode, count == 1, doOnlyScope);
 
@@ -230,7 +231,13 @@ public class Assign extends ExpressionBase {
 				UDF udf = (UDF) member;
 				getFactory().registerKey(bc, udf.getName(), false);
 				ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, udf.getArguments());
-				adapter.invokeVirtual(Types.PAGE_CONTEXT, udf.hasNamedArgs() ? GET_FUNCTION_WITH_NAMED_ARGS_KEY : GET_FUNCTION_KEY);
+				if (udf.hasNamedArgs()) {
+					adapter.push(udf.getAcIndex());
+					adapter.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS_KEY);
+				}
+				else {
+					adapter.invokeVirtual(Types.PAGE_CONTEXT, GET_FUNCTION_KEY);
+				}
 				rtn = Types.OBJECT;
 			}
 			first = false;
@@ -282,6 +289,11 @@ public class Assign extends ExpressionBase {
 		if (!(m instanceof DataMember) || !(next instanceof DataMember)) return false;
 		ExprString name = ((DataMember) next).getName();
 		return name instanceof LitString && ((LitString) name).fromBracketIndex();
+	}
+
+	private boolean hasNamedArgsUDF(int index) {
+		Member m = variable.getMembers().get(index);
+		return m instanceof UDF && ((UDF) m).hasNamedArgs();
 	}
 
 	private Type _writeOutOneDataMember(BytecodeContext bc, DataMember member, boolean last, boolean doOnlyScope) throws TransformerException {

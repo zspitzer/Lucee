@@ -2200,6 +2200,15 @@ public final class PageContextImpl extends PageContext {
 		return variableUtil.callFunctionWithNamedValues(this, coll, key, args, true, defaultValue);
 	}
 
+	// FUTURE add to loader
+	public Object getFunctionWithNamedValues(Object coll, Key key, Object[] args, int acIndex) throws PageException {
+		return getFunctionWithNamedValues(coll, key, args);
+	}
+
+	public Object getFunctionWithNamedValues(Object coll, String key, Object[] args, int acIndex) throws PageException {
+		return getFunctionWithNamedValues(coll, key, args);
+	}
+
 	@Override
 	public ConfigWeb getConfig() {
 		return config;
