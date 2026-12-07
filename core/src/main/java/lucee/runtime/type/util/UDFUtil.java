@@ -172,85 +172,97 @@ public final class UDFUtil {
 
 	public static void argumentCollection(Struct values, FunctionArgument[] funcArgs) {
 		Object value = values.removeEL(KeyConstants._argumentCollection);
-		if (value != null) {
-			value = Caster.unwrap(value, value);
+		if (value == null) return;
+		value = Caster.unwrap(value, value);
+		if (value instanceof Argument) {
+			flattenArgument(values, (Argument) value, funcArgs);
+			return;
+		}
+		if (value instanceof Collection) {
+			flattenCollection(values, (Collection) value);
+			return;
+		}
+		if (value instanceof Map) {
+			flattenMap(values, (Map) value);
+			return;
+		}
+		if (value instanceof java.util.List) {
+			flattenList(values, (java.util.List) value);
+			return;
+		}
+		values.setEL(KeyConstants._argumentCollection, value);
+	}
 
-			if (value instanceof Argument) {
-				Argument argColl = (Argument) value;
-				Iterator<Key> it = argColl.keyIterator();
-				Key k;
-				int i = -1;
-				int restIndex = indexOfRestArgument(funcArgs);
-				while (it.hasNext()) {
-					i++;
-					k = it.next();
-					// LDEV-6947: every positional key at or past the rest parameter
-					// must stay positional, so defineArguments can gather the surplus
-					// into an array. Use the integer key (1-based), not the loop index,
-					// because a forwarded arguments scope can have named keys in front
-					// of the leftover positionals. Surplus keys after the rest slot
-					// would otherwise be mapped onto rest as a scalar.
-					if (k instanceof ArgumentIntKey) {
-						int idx = ((ArgumentIntKey) k).getIntKey() - 1;
-						if (restIndex >= 0 && idx >= restIndex) {
-							if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
-							continue;
-						}
-					}
-					if (funcArgs.length > i && k instanceof ArgumentIntKey) {
-						// Never write a scalar onto the rest parameter via the loop index.
-						if (i == restIndex) {
-							if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
-						}
-						else if (!values.containsKey(funcArgs[i].getName())) values.setEL(funcArgs[i].getName(), argColl.get(k, Argument.NULL));
-						else values.setEL(k, argColl.get(k, Argument.NULL));
-					}
-					else if (!values.containsKey(k)) {
-						values.setEL(k, argColl.get(k, Argument.NULL));
-					}
+	private static void flattenArgument(Struct values, Argument argColl, FunctionArgument[] funcArgs) {
+		Iterator<Key> it = argColl.keyIterator();
+		Key k;
+		int i = -1;
+		int restIndex = indexOfRestArgument(funcArgs);
+		while (it.hasNext()) {
+			i++;
+			k = it.next();
+			// LDEV-6947: every positional key at or past the rest parameter
+			// must stay positional, so defineArguments can gather the surplus
+			// into an array. Use the integer key (1-based), not the loop index,
+			// because a forwarded arguments scope can have named keys in front
+			// of the leftover positionals. Surplus keys after the rest slot
+			// would otherwise be mapped onto rest as a scalar.
+			if (k instanceof ArgumentIntKey) {
+				int idx = ((ArgumentIntKey) k).getIntKey() - 1;
+				if (restIndex >= 0 && idx >= restIndex) {
+					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
+					continue;
 				}
 			}
-			else if (value instanceof Collection) {
-				Collection argColl = (Collection) value;
-				// Collection.Key[] keys = argColl.keys();
-				Iterator<Key> it = argColl.keyIterator();
-				Key k;
-				while (it.hasNext()) {
-					k = it.next();
-					if (!values.containsKey(k)) {
-						values.setEL(k, argColl.get(k, Argument.NULL));
-					}
+			if (funcArgs.length > i && k instanceof ArgumentIntKey) {
+				// Never write a scalar onto the rest parameter via the loop index.
+				if (i == restIndex) {
+					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
 				}
+				else if (!values.containsKey(funcArgs[i].getName())) values.setEL(funcArgs[i].getName(), argColl.get(k, Argument.NULL));
+				else values.setEL(k, argColl.get(k, Argument.NULL));
 			}
-			else if (value instanceof Map) {
-				Map map = (Map) value;
-				Iterator it = map.entrySet().iterator();
-				Map.Entry entry;
-				Key key;
-				while (it.hasNext()) {
-					entry = (Entry) it.next();
-					key = Caster.toKey(entry.getKey(), null);
-					if (!values.containsKey(key)) {
-						values.setEL(key, entry.getValue());
-					}
-				}
+			else if (!values.containsKey(k)) {
+				values.setEL(k, argColl.get(k, Argument.NULL));
 			}
-			else if (value instanceof java.util.List) {
-				java.util.List list = (java.util.List) value;
-				Iterator it = list.iterator();
-				Object v;
-				int index = 0;
-				Key k;
-				while (it.hasNext()) {
-					v = it.next();
-					k = ArgumentIntKey.init(++index);
-					if (!values.containsKey(k)) {
-						values.setEL(k, v);
-					}
-				}
+		}
+	}
+
+	private static void flattenCollection(Struct values, Collection argColl) {
+		// Collection.Key[] keys = argColl.keys();
+		Iterator<Key> it = argColl.keyIterator();
+		Key k;
+		while (it.hasNext()) {
+			k = it.next();
+			if (!values.containsKey(k)) {
+				values.setEL(k, argColl.get(k, Argument.NULL));
 			}
-			else {
-				values.setEL(KeyConstants._argumentCollection, value);
+		}
+	}
+
+	private static void flattenMap(Struct values, Map map) {
+		Iterator it = map.entrySet().iterator();
+		Map.Entry entry;
+		Key key;
+		while (it.hasNext()) {
+			entry = (Entry) it.next();
+			key = Caster.toKey(entry.getKey(), null);
+			if (!values.containsKey(key)) {
+				values.setEL(key, entry.getValue());
+			}
+		}
+	}
+
+	private static void flattenList(Struct values, java.util.List list) {
+		Iterator it = list.iterator();
+		Object v;
+		int index = 0;
+		Key k;
+		while (it.hasNext()) {
+			v = it.next();
+			k = ArgumentIntKey.init(++index);
+			if (!values.containsKey(k)) {
+				values.setEL(k, v);
 			}
 		}
 	}
