@@ -576,8 +576,12 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			Object returnValue = null;
 
 			try {
-				if (!existingNewArgs) {
-					fillArguments(pci, funcArgs, args, values, newArgs, argCount);
+				if ( !existingNewArgs ) {
+					// The guard wraps the call, not a branch inside the inlined body: on the argCount == 0 path
+					// (the scopebind-plain floor) C2 can eliminate the dead fill inline instead of carrying its
+					// register pressure and profile data into the caller. fillArguments itself stays guard-free --
+					// its other callers pass counts they have already proven.
+					if ( argCount > 0 ) fillArguments(pci, funcArgs, args, values, newArgs, argCount);
 				}
 
 				// Debugger frame support - capture scopes for external debuggers
