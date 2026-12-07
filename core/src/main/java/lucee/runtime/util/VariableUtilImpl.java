@@ -54,6 +54,7 @@ import lucee.runtime.type.QueryColumn;
 import lucee.runtime.type.QueryColumnRef;
 import lucee.runtime.type.Struct;
 import lucee.runtime.type.UDF;
+import lucee.runtime.type.UDFImpl;
 import lucee.runtime.type.scope.AccessModifier;
 import lucee.runtime.type.scope.Undefined;
 import lucee.runtime.type.util.ArrayUtil;
@@ -856,6 +857,10 @@ public final class VariableUtilImpl implements VariableUtil {
 
 	@Override
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args) throws PageException {
+		return callFunctionWithNamedValues(pc, coll, key, args, 0);
+	}
+
+	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int acIndex) throws PageException {
 		// LDEV-2924: query.recordcount, query.currentrow and query.columnlist behave like their value
 		if (coll instanceof QueryColumnRef) coll = ((QueryColumnRef) coll).get(pc);
 		// Objects
@@ -864,6 +869,9 @@ public final class VariableUtilImpl implements VariableUtil {
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
+		if (prop instanceof UDFImpl) {
+			return ((UDFImpl) prop).callWithNamedValues(pc, key, Caster.toFunctionValues(args), false, acIndex);
+		}
 		if (prop instanceof UDF) {
 			return ((UDF) prop).callWithNamedValues(pc, key, Caster.toFunctionValues(args), false);
 		}

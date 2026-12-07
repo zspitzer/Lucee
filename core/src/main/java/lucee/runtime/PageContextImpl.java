@@ -2202,11 +2202,11 @@ public final class PageContextImpl extends PageContext {
 
 	// FUTURE add to loader
 	public Object getFunctionWithNamedValues(Object coll, Key key, Object[] args, int acIndex) throws PageException {
-		return getFunctionWithNamedValues(coll, key, args);
+		return variableUtil.callFunctionWithNamedValues(this, coll, key, args, acIndex);
 	}
 
 	public Object getFunctionWithNamedValues(Object coll, String key, Object[] args, int acIndex) throws PageException {
-		return getFunctionWithNamedValues(coll, key, args);
+		return variableUtil.callFunctionWithNamedValues(this, coll, KeyImpl.init(key), args, acIndex);
 	}
 
 	@Override
