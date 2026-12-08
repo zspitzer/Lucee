@@ -167,15 +167,15 @@ public final class UDFUtil {
 
 	// used in extension axis
 	public static void argumentCollection(Struct values) {
-		argumentCollection(values, EMPTY);
+		argumentCollection(values, EMPTY, -1);
 	}
 
-	public static void argumentCollection(Struct values, FunctionArgument[] funcArgs) {
+	public static void argumentCollection(Struct values, FunctionArgument[] funcArgs, int restIndex) {
 		Object value = values.removeEL(KeyConstants._argumentCollection);
 		if (value == null) return;
 		value = Caster.unwrap(value, value);
 		if (value instanceof Argument) {
-			flattenArgument(values, (Argument) value, funcArgs);
+			flattenArgument(values, (Argument) value, funcArgs, restIndex);
 			return;
 		}
 		if (value instanceof Collection) {
@@ -193,11 +193,37 @@ public final class UDFUtil {
 		values.setEL(KeyConstants._argumentCollection, value);
 	}
 
-	private static void flattenArgument(Struct values, Argument argColl, FunctionArgument[] funcArgs) {
+	private static void flattenArgument(Struct values, Argument argColl, FunctionArgument[] funcArgs, int restIndex) {
+		// rest is the slow path: a UDF that declares ...rest pays the LDEV-6947 positional routing, everyone else
+		// walks the clean pre-rest shape. restIndex is a per-instance field read, monomorphic per call site.
+		if ( restIndex >= 0 ) {
+			flattenArgumentRest( values, argColl, funcArgs, restIndex );
+			return;
+		}
+		flattenArgumentFast( values, argColl, funcArgs );
+	}
+
+	private static void flattenArgumentFast(Struct values, Argument argColl, FunctionArgument[] funcArgs) {
 		Iterator<Key> it = argColl.keyIterator();
 		Key k;
 		int i = -1;
-		int restIndex = indexOfRestArgument(funcArgs);
+		while (it.hasNext()) {
+			i++;
+			k = it.next();
+			if (funcArgs.length > i && k instanceof ArgumentIntKey) {
+				if (!values.containsKey(funcArgs[i].getName())) values.setEL(funcArgs[i].getName(), argColl.get(k, Argument.NULL));
+				else values.setEL(k, argColl.get(k, Argument.NULL));
+			}
+			else if (!values.containsKey(k)) {
+				values.setEL(k, argColl.get(k, Argument.NULL));
+			}
+		}
+	}
+
+	private static void flattenArgumentRest(Struct values, Argument argColl, FunctionArgument[] funcArgs, int restIndex) {
+		Iterator<Key> it = argColl.keyIterator();
+		Key k;
+		int i = -1;
 		while (it.hasNext()) {
 			i++;
 			k = it.next();
@@ -209,7 +235,7 @@ public final class UDFUtil {
 			// would otherwise be mapped onto rest as a scalar.
 			if (k instanceof ArgumentIntKey) {
 				int idx = ((ArgumentIntKey) k).getIntKey() - 1;
-				if (restIndex >= 0 && idx >= restIndex) {
+				if (idx >= restIndex) {
 					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
 					continue;
 				}
@@ -227,7 +253,6 @@ public final class UDFUtil {
 			}
 		}
 	}
-
 	private static void flattenCollection(Struct values, Collection argColl) {
 		// Collection.Key[] keys = argColl.keys();
 		Iterator<Key> it = argColl.keyIterator();
@@ -464,23 +489,6 @@ public final class UDFUtil {
 	private static void addComment(DumpTable dt, String comment) {
 		if (StringUtil.isEmpty(dt.getComment()) || dt.getComment().indexOf(comment) != -1) dt.setComment(comment);
 		else dt.setComment(dt.getComment() + "\n" + comment);
-	}
-
-
-	private static final Key REST_META = KeyImpl.init("rest");
-
-	private static int indexOfRestArgument(FunctionArgument[] funcArgs) {
-		if (funcArgs == null) return -1;
-		for (int i = 0; i < funcArgs.length; i++) {
-			if (isRestArgument(funcArgs[i])) return i;
-		}
-		return -1;
-	}
-
-	private static boolean isRestArgument(FunctionArgument arg) {
-		if (arg == null) return false;
-		Struct meta = arg.getMetaData();
-		return meta != null && meta.containsKey(REST_META);
 	}
 
 }

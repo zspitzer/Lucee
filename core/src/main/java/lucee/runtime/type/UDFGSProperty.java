@@ -94,6 +94,11 @@ public abstract class UDFGSProperty extends MemberSupport implements UDFPlus {
 		return arguments;
 	}
 
+	/** The declared rest parameter index, or -1. Property args never declare rest, but threading keeps the call sites uniform. */
+	protected int restIndex() {
+		return properties != null ? properties.restIndex : -1;
+	}
+
 	@Override
 	public String getFunctionName() {
 		return name;

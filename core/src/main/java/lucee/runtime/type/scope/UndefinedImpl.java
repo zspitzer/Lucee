@@ -967,7 +967,7 @@ public final class UndefinedImpl extends StructSupport implements Undefined, Obj
 					}
 				}
 				else if (_namedArgs != null) {
-					UDFUtil.argumentCollection(_namedArgs, new FunctionArgument[] {});
+					UDFUtil.argumentCollection(_namedArgs, new FunctionArgument[] {}, -1);
 					Iterator<java.util.Map.Entry<Key, Object>> it = _namedArgs.entryIterator();
 					java.util.Map.Entry<Key, Object> e;
 					while (it.hasNext()) {

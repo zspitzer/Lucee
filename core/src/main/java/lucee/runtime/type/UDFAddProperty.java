@@ -85,7 +85,7 @@ public final class UDFAddProperty extends UDFGSProperty {
 
 	@Override
 	public Object _callWithNamedValues(PageContext pageContext, Component comp, Struct values) throws PageException {
-		UDFUtil.argumentCollection(values, getFunctionArguments());
+		UDFUtil.argumentCollection(values, getFunctionArguments(), restIndex());
 
 		// struct
 		if (this.arguments.length == 2) {

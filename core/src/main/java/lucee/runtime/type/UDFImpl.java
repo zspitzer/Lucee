@@ -233,7 +233,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 				Object d = getDefaultValue(pc, i, _null);
 				if (d == _null) {
 					if (funcArgs[i].isRequired()) {
-						throw new ExpressionException("The parameter [" + funcArgs[i].getName() + "] to function [" + getFunctionName() + "] is required but was not passed in.");
+					throw requiredParameterException(funcArgs[i], getFunctionName());
 					}
 					newArgs.put(funcArgs[i].getName(), Argument.NULL);
 					newArgs.publishSlot();
@@ -284,7 +284,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int acIndex ) throws PageException {
 		// argumentCollection
-		if ( acIndex != -1 ) UDFUtil.argumentCollection( values, funcArgs );
+		if ( acIndex != -1 ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
 		// print.out(values.size());
 		Object value;
 		Collection.Key name;
@@ -297,21 +297,8 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			value = values.remove(name, _null);
 			// rest parameter
 			if (i == restIndex) {
-				if (value != _null) {
-					newArgs.set(name, castTo(pc, funcArgs[i], value, i + 1));
-				}
-				else {
-					// collect the remaining positional arguments (argumentCollection with an array)
-					Array rest = new ArrayImpl();
-					int pos = i + 1;
-					Object v;
-					while ((v = values.remove(ArgumentIntKey.init(pos), _null)) != _null) {
-						rest.appendEL(v);
-						pos++;
-					}
-					newArgs.set(name, rest);
-				}
-				continue;
+				resolveRest(pc, funcArgs, values, newArgs, i, name, value, _null);
+				return;
 			}
 			if (value != _null) {
 				newArgs.set(name, value == null ? nullOrDefault(pc, funcArgs[i], i, _null) : castToAndClone(pc, funcArgs[i], value, i + 1, fns));
@@ -327,7 +314,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			Object defaultValue = getDefaultValue(pc, i, _null);// funcArgs[i].getDefaultValue();
 			if (defaultValue == _null) {
 				if (funcArgs[i].isRequired()) {
-					throw new ExpressionException("The parameter [" + funcArgs[i].getName() + "] to function [" + getFunctionName() + "] is required but was not passed in.");
+					throw requiredParameterException(funcArgs[i], getFunctionName());
 				}
 				newArgs.set(name, Argument.NULL);
 			}
@@ -341,6 +328,27 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			e = it.next();
 			newArgs.set(e.getKey(), e.getValue());
 		}
+	}
+
+	private void resolveRest( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int i, Collection.Key name, Object value, Object _null ) throws PageException {
+		if (value != _null) {
+			newArgs.set(name, castTo(pc, funcArgs[i], value, i + 1));
+			return;
+		}
+		// collect the remaining positional arguments (argumentCollection with an array)
+		Array rest = new ArrayImpl();
+		int pos = i + 1;
+		Object v;
+		while ((v = values.remove(ArgumentIntKey.init(pos), _null)) != _null) {
+			rest.appendEL(v);
+			pos++;
+		}
+		newArgs.set(name, rest);
+		newArgs.set(name, rest);
+	}
+
+	private static ExpressionException requiredParameterException( FunctionArgument funcArg, String functionName ) {
+		return new ExpressionException("The parameter [" + funcArg.getName() + "] to function [" + functionName + "] is required but was not passed in.");
 	}
 
 

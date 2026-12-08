@@ -823,7 +823,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 				}
 			}
 			else if (_namedArgs != null) {
-				UDFUtil.argumentCollection(_namedArgs, new FunctionArgument[] {});
+				UDFUtil.argumentCollection(_namedArgs, new FunctionArgument[] {}, -1);
 
 				Iterator<Entry<Key, Object>> it = _namedArgs.entryIterator();
 				Entry<Key, Object> e;

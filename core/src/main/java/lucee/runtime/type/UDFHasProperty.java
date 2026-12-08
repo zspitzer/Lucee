@@ -80,7 +80,7 @@ public final class UDFHasProperty extends UDFGSProperty {
 
 	@Override
 	public Object _callWithNamedValues(PageContext pageContext, Component comp, Struct values) throws PageException {
-		UDFUtil.argumentCollection(values, getFunctionArguments());
+		UDFUtil.argumentCollection(values, getFunctionArguments(), restIndex());
 		Key key = arguments[0].getName();
 		Object value = values.get(key, null);
 		if (value == null) {
