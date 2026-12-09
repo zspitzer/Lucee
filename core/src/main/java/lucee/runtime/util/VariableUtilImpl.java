@@ -873,22 +873,26 @@ public final class VariableUtilImpl implements VariableUtil {
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int acIndex) throws PageException {
 		// LDEV-2924: query.recordcount, query.currentrow and query.columnlist behave like their value
 		if (coll instanceof QueryColumnRef) coll = ((QueryColumnRef) coll).get(pc);
+		int cap = args.length;
+		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		Struct values = UDFUtil.toFunctionValues(args, cap);
+
 		// Objects
 		if (coll instanceof Objects) {
-			return ((Objects) coll).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args));
+			return ((Objects) coll).callWithNamedValues(pc, key, values);
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
 		if (prop instanceof UDFImpl) {
-			return ((UDFImpl) prop).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args), false, acIndex);
+			return ((UDFImpl) prop).callWithNamedValues(pc, key, values, false, acIndex);
 		}
 		if (prop instanceof UDF) {
-			return ((UDF) prop).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args), false);
+			return ((UDF) prop).callWithNamedValues(pc, key, values, false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			return MemberUtil.callWithNamedValues(pc, coll, key, UDFUtil.toFunctionValues(args), CFTypes.TYPE_STRING, "string");
+			return MemberUtil.callWithNamedValues(pc, coll, key, values, CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {

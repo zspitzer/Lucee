@@ -68,6 +68,8 @@ import lucee.runtime.listener.ApplicationListener;
 import lucee.runtime.net.http.ReqRspUtil;
 import lucee.runtime.op.Caster;
 import lucee.runtime.op.CreationImpl;
+import lucee.runtime.type.FunctionValue;
+import lucee.runtime.type.Struct;
 import lucee.runtime.type.dt.TimeSpan;
 import lucee.runtime.type.dt.TimeSpanImpl;
 import lucee.runtime.type.UDF;
@@ -292,10 +294,13 @@ public final class PageContextUtil {
 	// FUTURE add to loader
 	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args, int acIndex) throws PageException {
 		UDF fn = Caster.toFunction(coll);
+		int cap = args.length;
+		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		Struct values = UDFUtil.toFunctionValues(args, cap);
 		if (fn instanceof UDFImpl) {
-			return ((UDFImpl) fn).callWithNamedValues(pc, null, UDFUtil.toFunctionValues(args), true, acIndex);
+			return ((UDFImpl) fn).callWithNamedValues(pc, null, values, true, acIndex);
 		}
-		return fn.callWithNamedValues(pc, UDFUtil.toFunctionValues(args), true);
+		return fn.callWithNamedValues(pc, values, true);
 	}
 
 	public static boolean hasDebugOptions(PageContext pc, int option) {

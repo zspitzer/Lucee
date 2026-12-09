@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
+import lucee.runtime.type.FunctionValue;
 import lucee.runtime.type.FunctionValueImpl;
 import lucee.runtime.type.StructImpl;
 import java.util.function.BiConsumer;
@@ -491,6 +492,34 @@ public final class UDFUtil {
 	private static void addComment(DumpTable dt, String comment) {
 		if (StringUtil.isEmpty(dt.getComment()) || dt.getComment().indexOf(comment) != -1) dt.setComment(comment);
 		else dt.setComment(dt.getComment() + "\n" + comment);
+	}
+
+	public static int capForAC(FunctionValue ac, int fallback) {
+		if (ac instanceof FunctionValueImpl) {
+			Object acValue = ((FunctionValueImpl) ac).getValue();
+			if (acValue instanceof Argument) return Math.max(fallback, ((Argument) acValue).size());
+			return capForACSlow(acValue, fallback);
+		}
+		return fallback;
+	}
+
+	private static int capForACSlow(Object acValue, int fallback) {
+		if (acValue instanceof Collection) return Math.max(fallback, ((Collection) acValue).size());
+		if (acValue instanceof Map) return Math.max(fallback, ((Map) acValue).size());
+		if (acValue instanceof java.util.List) return Math.max(fallback, ((java.util.List) acValue).size());
+		return fallback;
+	}
+
+	public static Struct toFunctionValues(Object[] args, int cap) throws ExpressionException {
+		Struct sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
+		for (int i = 0; i < args.length; i++) {
+			if (args[i] instanceof FunctionValueImpl) {
+				FunctionValueImpl value = (FunctionValueImpl) args[i];
+				sct.setEL(value.getNameAsKey(), value.getValue());
+			}
+			else throw missingArgumentNameException(args, i, 0);
+		}
+		return sct;
 	}
 
 	public static Struct toFunctionValues(Object[] args) throws ExpressionException {
