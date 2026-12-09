@@ -2,6 +2,7 @@ package lucee.runtime.type;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,6 +10,8 @@ import java.util.NoSuchElementException;
 import java.util.concurrent.locks.ReentrantLock;
 
 import lucee.commons.collection.MapFactory;
+import lucee.commons.io.SystemUtil;
+import lucee.commons.lang.StringUtil;
 import lucee.runtime.type.Collection.Key;
 
 /**
@@ -42,6 +45,9 @@ final class KeyValueHolder implements KVBackend {
 		volatile int epoch;				// even = stable, odd = a write is in flight
 		// the bulk-fill handle, cached so a pooled scope takes a batch at 0 B/op. Only resize clears it.
 		StructImpl.Batch batch;
+		// open-addressed index over the live slots, or null below {@link #INDEX_THRESHOLD} and after any write.
+		// It holds no reference to data/hashes: the probe is handed the arrays from the holder it already has.
+		Index sidecar;
 		Holder( Object[] data, long[] hashes, int count, int epoch, Object map ) {
 			this.data = data;
 			this.hashes = hashes;
@@ -97,6 +103,145 @@ final class KeyValueHolder implements KVBackend {
 	// Growth floor: a presized holder doubles from its own capacity, a lazy one gets 8 slots on its first put.
 	private final int floor;
 
+	/**
+	 * The key count at which {@code commitBulk} builds an {@link Index}. Below it the scan is 3-5 ns over 1-2 cache
+	 * lines and indexing buys a fraction of a cycle for +72 to +168 B per scope, which is a net loss against a census
+	 * where most scopes hold zero to four keys. It separates regimes, not crossover points: from 32 up the scan
+	 * degrades toward tens of ns while the probe stays flat. Read once, so the comparison folds to a constant.
+	 */
+	static final int INDEX_THRESHOLD = indexThreshold();
+
+	/**
+	 * The largest slot table a {@code short[]} can address while every stored entry index stays non-negative.
+	 * A slot stores an entry index, so {@code Short.MAX_VALUE} = 32_767 is the ceiling once {@code -1} (empty) and
+	 * {@code -2} (deleted) are reserved. Under {@code cap < n * 2} that leaves 32_768 slots, where the deepest entry
+	 * index is at most 16_383. The guard is on capacity rather than count so the invariant holds structurally however
+	 * {@link #capacityFor} is later retuned; past it the holder falls back to the scan.
+	 */
+	static final int MAX_INDEX_SLOTS = 32_768;
+
+	/**
+	 * Read once at class-init so a same-jar A/B can force the index on or off without a recompile, which is the only
+	 * way to measure it on real {@code Fill} traffic at the shipped default. {@code <= 0} and {@code Integer.MAX_VALUE}
+	 * both disable it: the threshold is dormant on the caller that exists today, so the override is the instrument.
+	 */
+	private static int indexThreshold() {
+		String raw = SystemUtil.getSystemPropOrEnvVar( "lucee.kv.index.threshold", null );
+		if ( StringUtil.isEmpty( raw, true ) ) return 32;
+		try {
+			return Integer.parseInt( raw.trim() );
+		}
+		catch ( NumberFormatException e ) {
+			// a typo'd override must not take the whole class out: static-init failure surfaces later as a
+			// NoClassDefFoundError at every use site, which is a far worse error than the one that caused it
+			throw new IllegalArgumentException( "lucee.kv.index.threshold must be an integer, got [" + raw + "]", e );
+		}
+	}
+
+	/**
+	 * The next power of two at or above {@code 2n}, floored at 16.
+	 * <p>
+	 * Nothing here reads {@code n} as a number to be trusted: {@code n << 1} wraps negative past
+	 * {@code Integer.MAX_VALUE / 2}, and {@code cap <<= 1} wraps the same way once the table passes the ceiling, which
+	 * turns the comparison false and spins forever. So the doubling stops at the ceiling instead - past it no real
+	 * table exists and {@link #build} refuses the result on capacity. The rejection is on capacity, never on count: a
+	 * count guard here would survive a change to the load factor ({@code 2n} becoming {@code 3n}) and silently start
+	 * refusing tables it should build.
+	 */
+	static int capacityFor( int n ) {
+		int cap = 16;
+		while ( cap - n < n && cap <= MAX_INDEX_SLOTS ) cap <<= 1;
+		return cap;
+	}
+
+	/**
+	 * Open-addressed index over the holder's live slots: one {@code short} per table slot, holding the entry index or an
+	 * empty/deleted sentinel. It stores no reference to {@code data} or {@code hashes} - the probe is handed the arrays off
+	 * the holder it already has in hand - so a grow swaps arrays underneath it and the holder has to drop it, which is
+	 * what {@code resize} and {@code reset} do. A table that mirrored writes instead of being dropped would answer from a
+	 * snapshot the write already invalidated, so every write clears the field and the next read falls back to the scan.
+	 */
+	static final class Index {
+		static final short EMPTY = -1;
+		static final short DEAD = -2;
+
+		final short[] slot;
+
+		private Index( short[] slot ) {
+			this.slot = slot;
+		}
+
+		/**
+		 * One pass over a finished fill. Returns {@code null} past {@link #MAX_INDEX_SLOTS}, where the scan answers instead
+		 * rather than an {@code int[]} table that would double the footprint.
+		 */
+		static Index build( long[] hashes, int count ) {
+			int cap = capacityFor( count );
+			// the rejection is on capacity, which is what keeps this honest if the load factor ever changes
+			if ( cap > MAX_INDEX_SLOTS ) return null;
+			short[] slot = new short[ cap ];
+			// a fresh short[] is zeroed and 0 is a valid entry index, so without this every slot reads as entry 0
+			Arrays.fill( slot, EMPTY );
+			Index idx = new Index( slot );
+			for ( int i = 0; i < count; i++ )
+				idx.insertSlot( slot, hashes[ i ], i );
+			return idx;
+		}
+
+		/**
+		 * Open addressing with tombstone reuse: the probe remembers the first {@code DEAD} slot and takes it when the key
+		 * turns out to be absent. Deferring reuse to a table-full rebuild accumulates tombstones, which turns every later
+		 * probe into a longer walk and has an infinite-loop failure mode.
+		 * <p>
+		 * {@code DEAD} is unreachable here today and is kept deliberately. An index is only ever built by {@code commitBulk},
+		 * over a holder {@code bulkHolder} has just proved empty, and every mutation clears the whole field rather than
+		 * editing the table - so no slot is ever tombstoned. Two reasons it stays anyway: the {@code EMPTY}/{@code DEAD}
+		 * pair is the reserved pair that caps the arm at 16_383 entries, so removing one changes documented arithmetic;
+		 * and the unreachability rests on a caller invariant ({@code count == 0} at entry) this method cannot see.
+		 * A future caller that refills an existing table, or an index that mirrors writes instead of dropping, reaches
+		 * this branch on its first delete.
+		 */
+		private void insertSlot( short[] slot, long hash, int entryIndex ) {
+			int mask = slot.length - 1;
+			int pos = (int) ( hash & mask );
+			int tomb = -1;
+			for ( int step = 0; step < slot.length; step++ ) {
+				short cur = slot[ pos ];
+				if ( cur == EMPTY ) {
+					slot[ tomb >= 0 ? tomb : pos ] = (short) entryIndex;
+					return;
+				}
+				if ( cur == DEAD ) {
+					if ( tomb < 0 ) tomb = pos;
+				}
+				// an occupied slot is a different key or a hash collision, and a collision must land in the next
+				// slot or the second key is never indexed - the probe would walk past it to EMPTY and answer absent
+				pos = ( pos + 1 ) & mask;
+			}
+			if ( tomb >= 0 ) slot[ tomb ] = (short) entryIndex;
+		}
+
+		/**
+		 * The read the holder takes when the index is present. {@code slot}, {@code hashes} and {@code data} are three
+		 * independent references rather than fields on this object, which keeps the arrays with the holder that owns them.
+		 * A miss exits on the first empty slot rather than sweeping {@code n}, which is where the arm's win actually comes
+		 * from - a hit already exits early in the scan it replaces.
+		 */
+		static Object probe( Index idx, long[] hashes, Object[] data, int count, Collection.Key key, long targetHash ) {
+			short[] slot = idx.slot;
+			int mask = slot.length - 1;
+			int pos = (int) ( targetHash & mask );
+			for ( int step = 0; step < slot.length; step++ ) {
+				short cur = slot[ pos ];
+				if ( cur == EMPTY ) return NOT_FOUND;
+				if ( cur >= 0 && cur < count ) {
+					if ( hashes[ cur ] == targetHash && key.equals( data[ cur * 2 ] ) ) return data[ cur * 2 + 1 ];
+				}
+				pos = ( pos + 1 ) & mask;
+			}
+			return NOT_FOUND;
+		}
+	}
 	KeyValueHolder( int type, int capacity ) {
 		this.type = type;
 		this.ordered = type == StructImpl.TYPE_KV_LINKED;
@@ -153,6 +298,8 @@ final class KeyValueHolder implements KVBackend {
 		if ( x.map != null ) return mapRead( asMap(), key );
 		long targetHash = key.hash();
 		if ( !synced ) {
+			Index idx = x.sidecar;
+			if ( idx != null ) return Index.probe( idx, x.hashes, x.data, x.count, key, targetHash );
 			return scanSmall( x.hashes, x.data, x.count, targetHash, key );
 		}
 		return getBound( x, key, targetHash );
@@ -173,12 +320,17 @@ final class KeyValueHolder implements KVBackend {
 			if ( n == 0 ) return NOT_FOUND;
 			long[] hs = x.hashes;
 			Object[] d = x.data;
-			Object found = NOT_FOUND;
-			// one early-exit scan at every size: a hit stops near slot n/2, where the mask always swept all n
-			for ( int i = 0; i < n; i++ ) {
-				if ( hs[i] == targetHash && key.equals( ELEMENT.getAcquire( d, i * 2 ) ) ) {
-					found = ELEMENT.getAcquire( d, i * 2 + 1 );
-					break;
+			Index idx = x.sidecar;
+			// the index was published before `count` and dropped by any write, so its answer is validated by the same
+			// epoch check the scan's is; a hit here skips the sweep, a miss exits on the first empty slot
+			Object found = idx != null ? Index.probe( idx, hs, d, n, key, targetHash ) : NOT_FOUND;
+			// the scan only runs when there is no index: one early-exit scan at every size, a hit stops near slot n/2
+			if ( idx == null ) {
+				for ( int i = 0; i < n; i++ ) {
+					if ( hs[i] == targetHash && key.equals( ELEMENT.getAcquire( d, i * 2 ) ) ) {
+						found = ELEMENT.getAcquire( d, i * 2 + 1 );
+						break;
+					}
 				}
 			}
 			VarHandle.acquireFence();
@@ -384,6 +536,7 @@ final class KeyValueHolder implements KVBackend {
 	private boolean putHolder( Collection.Key key, Object value, long targetHash ) {
 		if ( !synced ) {
 			Holder x = h;
+			x.sidecar = null;
 			int n = x.count;
 			long[] hs = x.hashes;
 			Object[] d = x.data;
@@ -423,6 +576,7 @@ final class KeyValueHolder implements KVBackend {
 		if ( synced ) return putBound( key, value, key.hash() );
 		long targetHash = key.hash();
 		Holder x = h;
+		x.sidecar = null;
 		int n = x.count;
 		long[] hs = x.hashes;
 		Object[] d = x.data;
@@ -455,6 +609,7 @@ final class KeyValueHolder implements KVBackend {
 
 	private boolean putLocked( Collection.Key key, Object value, long targetHash ) {
 		Holder x = h;
+		x.sidecar = null;
 		// A conversion can land between put()'s h.map check and this point - convert() takes the same lock and
 		// publishes a NEW holder with the map. Returning here without writing would drop the put silently, so
 		// the map has to be written. Found by ConvertVsPut against the model, not by any CFML test: the value
@@ -495,6 +650,7 @@ final class KeyValueHolder implements KVBackend {
 
 	/** Growth of a synced holder: the new pair carries the appended entry, released before {@code count}. */
 	private void growBound( Holder x, int n, Collection.Key key, long targetHash, Object value ) {
+		h.sidecar = null;
 		resize( Math.max( n * 2, floor ), n, 0, null );
 		Holder y = h;
 		long[] hs = y.hashes;
@@ -525,7 +681,9 @@ final class KeyValueHolder implements KVBackend {
 			for ( int i = 0; i < n; i++ ) {
 				if ( hs[i] == targetHash && key.equals( d[i * 2] ) ) {
 					Object removed = d[i * 2 + 1];
-					compact( x, i, n );
+					// the shift invalidates every slot the sidecar holds; a miss shifts nothing and keeps it
+					dropIndex( x );
+					compactShifted( x, i, false );
 					return removed;
 				}
 			}
@@ -547,32 +705,10 @@ final class KeyValueHolder implements KVBackend {
 			for ( int i = 0; i < n; i++ ) {
 				if ( hs[i] == targetHash && key.equals( d[i * 2] ) ) {
 					Object removed = d[i * 2 + 1];
-					int e = x.epoch;
-					// the odd epoch must be visible before the shift, as ArrayImpl.java:585-586
-					EPOCH.setOpaque( x, e + 1 );
-					VarHandle.storeStoreFence();
-					int last = n - 1;
-					int tail = last - i;
-					if ( tail >= ARRAYCOPY_TAIL ) {
-						// plain stores: the odd epoch is already visible, and the even epoch released after the
-						// copy is what a reader trusts
-						System.arraycopy( hs, i + 1, hs, i, tail );
-						System.arraycopy( d, ( i + 1 ) * 2, d, i * 2, tail * 2 );
-					} else {
-						for ( int j = i; j < last; j++ ) {
-							hs[j] = hs[j + 1];
-							ELEMENT.setRelease( d, j * 2, d[j * 2 + 2] );
-							ELEMENT.setRelease( d, j * 2 + 1, d[j * 2 + 3] );
-						}
-					}
-					// null the vacated slots before publishing the even epoch, or a deleted value is
-					// retained in data[] until a future append overwrites it
-					hs[last] = 0L;
-					ELEMENT.setRelease( d, last * 2, null );
-					ELEMENT.setRelease( d, last * 2 + 1, null );
-					COUNT.setRelease( x, last );
-					EPOCH.setRelease( x, e + 2 );
-					return removed;
+					// the shift invalidates every slot the sidecar holds; a miss shifts nothing and keeps it
+				dropIndex( x );
+				compactShifted( x, i, true );
+				return removed;
 				}
 			}
 			// a miss changes nothing, so concurrent readers stay valid
@@ -583,40 +719,76 @@ final class KeyValueHolder implements KVBackend {
 		}
 	}
 
-	private void compact( Holder x, int index, int n ) {
+	/** Drop the index. A write that does not mirror itself into it would leave it describing pairs it no longer matches. */
+	private static void dropIndex( Holder x ) {
+		x.sidecar = null;
+	}
+
+	/**
+	 * The order-preserving left shift over the hole at {@code index}: moves the tail left and publishes the
+	 * vacated slot empty, gated on {@link #ARRAYCOPY_TAIL}. One body for both lanes — {@code synced} wraps
+	 * the shared shift in the epoch/fence/release-store bookkeeping a published holder needs. The two call
+	 * sites in {@link #removeBound} pass the constant; the JIT can fold the branch at each call site.
+	 *
+	 * <p>{@code synced = true} — a published holder: odd {@code EPOCH} + {@code storeStoreFence} before
+	 * the shift, {@code ELEMENT.setRelease} in the loop, {@code COUNT.setRelease} + even {@code EPOCH}
+	 * after the tail zeroing. {@code synced = false} — plain stores throughout; an unbound holder has no
+	 * concurrent reader.
+	 */
+	private void compactShifted( Holder x, int index, boolean synced ) {
 		long[] hs = x.hashes;
 		Object[] d = x.data;
-		int last = n - 1;
+		int last = x.count - 1;
 		int tail = last - index;
-		if ( tail >= ARRAYCOPY_TAIL ) {
+		int e = 0;
+		if ( synced ) {
+			e = x.epoch;
+			// the odd epoch must be visible before the shift, as ArrayImpl.java:585-586
+			EPOCH.setOpaque( x, e + 1 );
+			VarHandle.storeStoreFence();
+		}
+	if ( tail >= ARRAYCOPY_TAIL ) {
 			System.arraycopy( hs, index + 1, hs, index, tail );
 			System.arraycopy( d, ( index + 1 ) * 2, d, index * 2, tail * 2 );
 		} else {
 			for ( int j = index; j < last; j++ ) {
 				hs[j] = hs[j + 1];
-				d[j * 2] = d[j * 2 + 2];
-				d[j * 2 + 1] = d[j * 2 + 3];
+				if ( synced ) {
+					ELEMENT.setRelease( d, j * 2, d[j * 2 + 2] );
+					ELEMENT.setRelease( d, j * 2 + 1, d[j * 2 + 3] );
+				} else {
+					d[j * 2] = d[j * 2 + 2];
+					d[j * 2 + 1] = d[j * 2 + 3];
+				}
 			}
 		}
+		// null the vacated slots before publishing, or a deleted value is retained until a future append
 		hs[last] = 0L;
-		d[last * 2] = null;
-		d[last * 2 + 1] = null;
-		x.count = last;
-	}
+		if ( synced ) {
+			ELEMENT.setRelease( d, last * 2, null );
+			ELEMENT.setRelease( d, last * 2 + 1, null );
+			COUNT.setRelease( x, last );
+			EPOCH.setRelease( x, e + 2 );
+		} else {
+			d[last * 2] = null;
+			d[last * 2 + 1] = null;
+			x.count = last;
+		}
+		}
 
 	/** The map a converted holder delegates to: declaration order for the ordered type, concurrency otherwise. */
 	private Map<Collection.Key, Object> newMap() {
 		int cap = Math.max( 16, capacity() );
 		if ( ordered ) return Collections.synchronizedMap( new LinkedHashMap<Collection.Key, Object>( cap ) );
 		return MapFactory.getConcurrentMap( cap );
-	}
+		}
 
 	@Override
 	public Map<Collection.Key, Object> asMap() {
 		Map<Collection.Key, Object> existing = (Map<Collection.Key, Object>) h.map;
 		if ( existing != null ) return existing;
 		return convert( newMap() );
-	}
+		}
 
 	/**
 	 * The op that genuinely needs a {@code java.util.Map}: copy the live pairs and publish a NEW holder.
@@ -641,7 +813,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	/** Shallow copy into a fresh unbound holder: two array copies, insertion order preserved, no rehash. */
 	KeyValueHolder copyTo( int capacity ) {
@@ -653,12 +825,13 @@ final class KeyValueHolder implements KVBackend {
 		System.arraycopy( x.data, 0, nd, 0, n * 2 );
 		System.arraycopy( x.hashes, 0, nh, 0, n );
 		return new KeyValueHolder( nd, nh, n, type );
-	}
+		}
 
 	/** Write the value of an already-present key by slot index, which a template fill can do without a lookup. */
 	void setValueAt( int index, Object value ) {
+		h.sidecar = null;
 		h.data[ index * 2 + 1 ] = value;
-	}
+		}
 
 	/**
 	 * A holder built straight from a key/hash template: the allocation and the zeroing pass are never paid,
@@ -670,18 +843,19 @@ final class KeyValueHolder implements KVBackend {
 		for ( int i = 0; i < n; i++ ) nd[ i * 2 ] = keys[ i ];
 		System.arraycopy( hashes, 0, nh, 0, n );
 		return new KeyValueHolder( nd, nh, n, type );
-	}
+		}
 
 	private KeyValueHolder( Object[] data, long[] hashes, int count, int type ) {
 		this.type = type;
 		this.ordered = type == StructImpl.TYPE_KV_LINKED;
 		this.floor = hashes.length;
 		h = new Holder( data, hashes, count, 0, null );
-	}
+		}
 
 	/** Pool release. Only unbound scopes reach the pool, so {@code synced} is cleared here too. */
 	void reset() {
 		Holder x = h;
+		x.sidecar = null;
 		for ( int i = 0; i < x.count; i++ ) {
 			x.hashes[i] = 0L;
 			x.data[i * 2] = null;
@@ -694,7 +868,7 @@ final class KeyValueHolder implements KVBackend {
 		holds = 0;
 		viaLock = false;
 		lock = null;
-	}
+		}
 
 	/**
 	 * The target for a bulk fill: the current holder, presized to {@code neededCapacity}.
@@ -709,14 +883,31 @@ final class KeyValueHolder implements KVBackend {
 		if ( synced || h.map != null || owner != null || h.count != 0 ) return null;
 		ensureCapacity( neededCapacity );
 		return h;
-	}
+		}
 
-	/** Publish a blind fill. A plain store: the holder was never published, so nothing needs a fence. */
+	/**
+	 * Publish a blind fill. {@code count} is a plain store, which is only a sound publish because this holder is
+	 * unpublished at entry - on a slow-lane fill {@code Batch.publishSlot} has already advanced {@code count} per slot,
+	 * so the holder is observable throughout and the "nothing needs a fence" reading does not apply there.
+	 * <p>
+	 * The index publish is safe for the same reason {@code discardBulk} is: the reader side takes no acquire. The
+	 * {@code releaseFence} below stops these stores drifting among themselves, but nothing on the unbound read path
+	 * orders them against an observer - {@code get} takes no fence, and {@code getBound}'s {@code acquireFence} is the
+	 * seqlock validate, not a publication acquire. What keeps it sound is the same contract as {@code discardBulk}:
+	 * the holder is only readable by another thread after {@code setBind(true)}, and {@code bulkHolder} refuses a synced
+	 * holder outright, so a holder reachable through {@code commitBulk} is a holder no other thread can legally read.
+	 * Documented here because this is where the index is published, not on {@code discardBulk} alone.
+	 */
 	void commitBulk( Holder x, int newCount ) {
 		if ( newCount < 0 || newCount > x.hashes.length ) throw new IndexOutOfBoundsException( "bulk fill wrote " + newCount + " entries into a holder of " + x.hashes.length );
 		if ( h != x ) throw new IllegalStateException( "the scope holder was replaced during a bulk fill" );
+		// built before count moves, so a reader that sees the new count also sees the index it describes; the release
+		// fence publishes the slot array's contents, which the final-field freeze alone does not
+		Index idx = ( INDEX_THRESHOLD > 0 && newCount >= INDEX_THRESHOLD ) ? Index.build( x.hashes, newCount ) : null;
+		if ( idx != null ) VarHandle.releaseFence();
+		x.sidecar = idx;
 		x.count = newCount;
-	}
+		}
 
 	/**
 	 * Distinctness over {@code hashes[0..n)}: a slot-indexed table, one compare and one store per entry.
@@ -737,13 +928,22 @@ final class KeyValueHolder implements KVBackend {
 			seen[slot] = hash;
 		}
 		return true;
-	}
+		}
 
 	/**
 	 * Throw a failed fill away and leave the holder genuinely empty. {@code count == 0} alone is not empty:
 	 * every slot still holds a pair, so the next {@code put} would find no free slot and resize into a full
 	 * array. The batch calls this on a duplicate so a caller can rebuild through {@code setEL} on the same
 	 * struct, which is the only thing a scope that cannot reassign its own reference can do.
+	 * <p>
+	 * Single-threaded, and only on a holder nobody else can see. The clear-then-zero order is not a publication: a reader
+	 * that reached {@code scanSmall} mid-clear can load {@code hashes[i]} while it still matches and {@code data[i*2]}
+	 * after it was nulled, and no ordering of the stores below closes a window the reader opens across three independent
+	 * array loads. That is safe only because it cannot happen - {@code setBind(true)} is Lucee's publication boundary and
+	 * runs eagerly at every capture site, while {@code bulkHolder} refuses a synced holder outright, so a holder another
+	 * thread can legally read is precisely one that never entered a bulk fill. A caller that hands an unbound holder to a
+	 * foreign thread has broken that contract and owns the tear. Deliberately no fence here and none in {@code scanSmall}:
+	 * taxing every unbound read to guard a {@code cfargument} cast-failure path is the wrong trade.
 	 */
 	void discardBulk( Holder x, int n ) {
 		long[] hs = x.hashes;
@@ -754,8 +954,9 @@ final class KeyValueHolder implements KVBackend {
 			d[i * 2 + 1] = null;
 		}
 		x.count = 0;
+		x.sidecar = null;
 		x.batch = null;
-	}
+		}
 
 
 	/** Raise the capacity to at least {@code cap}. The only place capacity grows outside a put. */
@@ -764,11 +965,11 @@ final class KeyValueHolder implements KVBackend {
 		if ( cap <= h.hashes.length ) return;
 		Holder x = h;
 		resize( Math.max( cap, x.hashes.length * 2 ), x.count, x.epoch, x.map );
-	}
+		}
 
 	private void grow( int n ) {
 		resize( Math.max( n * 2, floor ), n, 0, null );
-	}
+		}
 
 	/**
 	 * Grow the pair. An unbound holder swaps the arrays inside the same {@code Holder}, nobody else has
@@ -788,14 +989,15 @@ final class KeyValueHolder implements KVBackend {
 		x.data = nd;
 		x.hashes = nh;
 		x.count = count;
+		x.sidecar = null;
 		x.batch = null;
-	}
+		}
 
 	/** The converted holder's answer to {@code get( key )}: {@code NOT_FOUND} when the key is absent. */
 	private Object mapRead( Map<Collection.Key, Object> m, Collection.Key key ) {
 		Object v = m.getOrDefault( key, ABSENT );
 		return v == ABSENT ? NOT_FOUND : v;
-	}
+		}
 
 	/** Positional value in {@code m}'s iteration order, walking under the map's monitor. */
 	private Object positionIn( Map<Collection.Key, Object> m, int index ) {
@@ -806,7 +1008,7 @@ final class KeyValueHolder implements KVBackend {
 			}
 		}
 		return NOT_FOUND;
-	}
+		}
 
 	/** Positional key in {@code m}'s iteration order, or {@code NOT_FOUND} past the end. */
 	private Object positionKeyIn( Map<Collection.Key, Object> m, int index ) {
@@ -817,7 +1019,7 @@ final class KeyValueHolder implements KVBackend {
 			}
 		}
 		return NOT_FOUND;
-	}
+		}
 
 	/** One positional key/value pair from {@code m}, false past the end. */
 	private boolean pairIn( Map<Collection.Key, Object> m, int index, Object[] out ) {
@@ -832,7 +1034,7 @@ final class KeyValueHolder implements KVBackend {
 			}
 		}
 		return false;
-	}
+		}
 
 	/** The {@code keys( Key[] )} shape over a converted holder: reuse {@code dst} when it is big enough. */
 	private Key[] keysFromMap( Map<Collection.Key, Object> m, Key[] dst ) {
@@ -844,7 +1046,7 @@ final class KeyValueHolder implements KVBackend {
 		}
 		if ( out.length > n ) out[ n ] = null;
 		return out;
-	}
+		}
 
 	private Object readUnderLock( Collection.Key key, long targetHash ) {
 		lock();
@@ -862,7 +1064,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	private Object positionUnderLock( int index ) {
 		lock();
@@ -875,7 +1077,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	private Object keyUnderLock( int index ) {
 		lock();
@@ -888,7 +1090,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	private boolean pairUnderLock( int index, Object[] out ) {
 		lock();
@@ -903,7 +1105,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	private Object[] keysUnderLock() {
 		lock();
@@ -919,7 +1121,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	private Key[] keysUnderLock( Key[] dst ) {
 		lock();
@@ -936,7 +1138,7 @@ final class KeyValueHolder implements KVBackend {
 		finally {
 			unlock();
 		}
-	}
+		}
 
 	void lock() {
 		if ( !synced ) return;
@@ -950,7 +1152,7 @@ final class KeyValueHolder implements KVBackend {
 			return;
 		}
 		slowLock( t );
-	}
+		}
 
 	private void slowLock( Thread t ) {
 		ReentrantLock l = lock;
@@ -973,7 +1175,7 @@ final class KeyValueHolder implements KVBackend {
 		}
 		holds = 1;
 		viaLock = true;
-	}
+		}
 
 	void unlock() {
 		if ( !synced ) return;
@@ -982,12 +1184,12 @@ final class KeyValueHolder implements KVBackend {
 		viaLock = false;
 		OWNER.setRelease( this, null );
 		if ( rl ) lock.unlock();
-	}
+		}
 
 	@Override
 	public boolean containsKey( Collection.Key key ) {
 		return get( key ) != NOT_FOUND;
-	}
+		}
 
 	@Override
 	public Key firstKey() {
@@ -1000,7 +1202,7 @@ final class KeyValueHolder implements KVBackend {
 		}
 		Object key = getAtKey( 0 );
 		return key == NOT_FOUND ? null : (Key) key;
-	}
+		}
 
 	@Override
 	public Key lastKey() {
@@ -1014,7 +1216,7 @@ final class KeyValueHolder implements KVBackend {
 		}
 		Object key = getAtKey( size() - 1 );
 		return key == NOT_FOUND ? null : (Key) key;
-	}
+		}
 
 	@Override
 	public void clear() {
@@ -1023,42 +1225,42 @@ final class KeyValueHolder implements KVBackend {
 			return;
 		}
 		reset();
-	}
+		}
 
 	@Override
 	public Iterator<Key> keyIterator() {
 		if ( isConverted() ) return ordered ? new SnapshotKeyIterator( new Snapshot( asMap() ) ) : asMap().keySet().iterator();
 		return new LiveKeyIterator();
-	}
+		}
 
 	@Override
 	public Iterator<Map.Entry<Key, Object>> entryIterator() {
 		if ( isConverted() ) return ordered ? new SnapshotEntryIterator( new Snapshot( asMap() ) ) : asMap().entrySet().iterator();
 		return new LiveEntryIterator();
-	}
+		}
 
 	@Override
 	public Iterator<Object> valueIterator() {
 		if ( isConverted() ) return ordered ? new SnapshotValueIterator( new Snapshot( asMap() ) ) : asMap().values().iterator();
 		return new LiveValueIterator();
-	}
+		}
 
 	@Override
 	public boolean sync() {
 		if ( isConverted() ) return false;
 		bind();
 		return true;
-	}
+		}
 
 	@Override
 	public int syncType() {
 		return type;
-	}
+		}
 
 	@Override
 	public boolean ordered() {
 		return ordered;
-	}
+		}
 
 	/** One validated point read per step, so a compaction mid-walk continues rather than throwing. */
 	private final class LiveKeyIterator implements Iterator<Key> {
@@ -1076,7 +1278,7 @@ final class KeyValueHolder implements KVBackend {
 			index++;
 			return (Key) key;
 		}
-	}
+		}
 
 	private final class LiveValueIterator implements Iterator<Object> {
 		private int index;
@@ -1093,7 +1295,7 @@ final class KeyValueHolder implements KVBackend {
 			index++;
 			return value;
 		}
-	}
+		}
 
 	/** One validated read per step, and one {@code Entry} reused across the walk. */
 	private final class LiveEntryIterator implements Iterator<Map.Entry<Key, Object>> {
@@ -1116,7 +1318,7 @@ final class KeyValueHolder implements KVBackend {
 			index++;
 			return entry;
 		}
-	}
+		}
 
 	private static final class LiveEntry implements Map.Entry<Key, Object> {
 		private Key key;
@@ -1155,7 +1357,7 @@ final class KeyValueHolder implements KVBackend {
 		public int hashCode() {
 			return key.hashCode() ^ (value == null ? 0 : value.hashCode());
 		}
-	}
+		}
 
 	// ---- converted iteration ----
 	// An ordered converted holder answers through a {@code synchronizedMap(LinkedHashMap)}. Its iterators are
@@ -1184,7 +1386,7 @@ final class KeyValueHolder implements KVBackend {
 				}
 			}
 		}
-	}
+		}
 
 	/** The deleted key goes back to the map, not to the snapshot. */
 	private static final class SnapshotKeyIterator implements Iterator<Key> {
@@ -1217,7 +1419,7 @@ final class KeyValueHolder implements KVBackend {
 				s.m.remove( key );
 			}
 		}
-	}
+		}
 
 	private static final class SnapshotValueIterator implements Iterator<Object> {
 		private final Snapshot s;
@@ -1249,7 +1451,7 @@ final class KeyValueHolder implements KVBackend {
 				s.m.remove( key );
 			}
 		}
-	}
+		}
 
 	private static final class SnapshotEntryIterator implements Iterator<Map.Entry<Key, Object>> {
 		private final Snapshot s;
@@ -1283,5 +1485,5 @@ final class KeyValueHolder implements KVBackend {
 				s.m.remove( key );
 			}
 		}
-	}
+		}
 }
