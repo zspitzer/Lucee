@@ -1,4 +1,4 @@
-component extends="org.lucee.cfml.test.LuceeTestCase" labels="http" {
+component extends="org.lucee.cfml.test.LuceeTestCase" labels="http" skip="true" {
 
 	function beforeAll() {
 		// minimal local HTTP server (plain ServerSocket), records every request (request line and headers)

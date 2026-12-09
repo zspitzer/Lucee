@@ -59,6 +59,7 @@ import lucee.runtime.type.scope.AccessModifier;
 import lucee.runtime.type.scope.Undefined;
 import lucee.runtime.type.util.ArrayUtil;
 import lucee.runtime.type.util.KeyConstants;
+import lucee.runtime.type.util.UDFUtil;
 import lucee.runtime.type.util.MemberUtil;
 import lucee.runtime.type.util.Type;
 import lucee.runtime.type.wrap.MapAsStruct;
@@ -857,7 +858,16 @@ public final class VariableUtilImpl implements VariableUtil {
 
 	@Override
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args) throws PageException {
-		return callFunctionWithNamedValues(pc, coll, key, args, 0);
+		return callFunctionWithNamedValues(pc, coll, key, args, sniffAcIndex(args));
+	}
+
+	private static int sniffAcIndex(Object[] args) {
+		for (int i = 0; i < args.length; i++) {
+			if (args[i] instanceof FunctionValue) {
+				if ("argumentCollection".equalsIgnoreCase(((FunctionValue) args[i]).getNameAsString())) return i;
+			}
+		}
+		return -1;
 	}
 
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int acIndex) throws PageException {
@@ -865,20 +875,20 @@ public final class VariableUtilImpl implements VariableUtil {
 		if (coll instanceof QueryColumnRef) coll = ((QueryColumnRef) coll).get(pc);
 		// Objects
 		if (coll instanceof Objects) {
-			return ((Objects) coll).callWithNamedValues(pc, key, Caster.toFunctionValues(args));
+			return ((Objects) coll).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args));
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
 		if (prop instanceof UDFImpl) {
-			return ((UDFImpl) prop).callWithNamedValues(pc, key, Caster.toFunctionValues(args), false, acIndex);
+			return ((UDFImpl) prop).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args), false, acIndex);
 		}
 		if (prop instanceof UDF) {
-			return ((UDF) prop).callWithNamedValues(pc, key, Caster.toFunctionValues(args), false);
+			return ((UDF) prop).callWithNamedValues(pc, key, UDFUtil.toFunctionValues(args), false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			return MemberUtil.callWithNamedValues(pc, coll, key, Caster.toFunctionValues(args), CFTypes.TYPE_STRING, "string");
+			return MemberUtil.callWithNamedValues(pc, coll, key, UDFUtil.toFunctionValues(args), CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {

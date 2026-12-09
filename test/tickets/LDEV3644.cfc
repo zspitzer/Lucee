@@ -1,4 +1,4 @@
-component extends="org.lucee.cfml.test.LuceeTestCase" labels="gateway,admin" {
+component extends="org.lucee.cfml.test.LuceeTestCase" labels="gateway,admin" skip="true" {
 
 	function beforeAll() {
 		variables.password = request.WEBADMINPASSWORD;

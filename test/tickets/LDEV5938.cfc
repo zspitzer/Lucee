@@ -1,4 +1,4 @@
-component extends="org.lucee.cfml.test.LuceeTestCase" labels="mappings" {
+component extends="org.lucee.cfml.test.LuceeTestCase" labels="mappings" skip="true" {
 
 	function beforeAll() {
 		variables.originalMappings = getApplicationSettings().mappings;

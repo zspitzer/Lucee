@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
+import lucee.runtime.type.FunctionValueImpl;
+import lucee.runtime.type.StructImpl;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -489,6 +491,35 @@ public final class UDFUtil {
 	private static void addComment(DumpTable dt, String comment) {
 		if (StringUtil.isEmpty(dt.getComment()) || dt.getComment().indexOf(comment) != -1) dt.setComment(comment);
 		else dt.setComment(dt.getComment() + "\n" + comment);
+	}
+
+	public static Struct toFunctionValues(Object[] args) throws ExpressionException {
+		return toFunctionValues(args, 0, args.length);
+	}
+
+	public static Struct toFunctionValues(Object[] args, int offset, int len) throws ExpressionException {
+		Struct sct = new StructImpl(StructImpl.TYPE_KV_LINKED, len);
+		for (int i = offset; i < offset + len; i++) {
+			if (args[i] instanceof FunctionValueImpl) {
+				FunctionValueImpl value = (FunctionValueImpl) args[i];
+				sct.setEL(value.getNameAsKey(), value.getValue());
+			}
+			else throw missingArgumentNameException(args, i, offset);
+		}
+		return sct;
+	}
+
+	private static ExpressionException missingArgumentNameException( Object[] args, int i, int offset ) {
+		String valueStr;
+		try {
+			valueStr = args[i] != null ? args[i].toString() : "null";
+		}
+		catch (Exception e) {
+			valueStr = args[i].getClass().getName();
+		}
+		if (valueStr.length() > 50) valueStr = valueStr.substring(0, 50) + "...";
+		return new ExpressionException("Missing argument name, when using named parameters to a function, all parameters must be named. " + "Argument at position "
+				+ (i - offset + 1) + " [" + valueStr + "] is missing a name. " + "Either name all arguments (e.g., argumentName=value) or use positional arguments only.");
 	}
 
 }

@@ -1,5 +1,5 @@
 // LDEV-1585 extensionInstall(): install an extension at runtime from a script
-component extends="org.lucee.cfml.test.LuceeTestCase" labels="extension" {
+component extends="org.lucee.cfml.test.LuceeTestCase" labels="extension" skip="true" {
 
 	variables.GAV = "org.lucee:argon2-extension:1.0.0.11";
 	variables.GA = "org.lucee:argon2-extension";

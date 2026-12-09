@@ -73,6 +73,7 @@ import lucee.runtime.type.dt.TimeSpanImpl;
 import lucee.runtime.type.UDF;
 import lucee.runtime.type.UDFImpl;
 import lucee.runtime.type.util.KeyConstants;
+import lucee.runtime.type.util.UDFUtil;
 import lucee.runtime.type.util.ListUtil;
 import lucee.servlet.http.HTTPServletImpl;
 
@@ -285,16 +286,16 @@ public final class PageContextUtil {
 	}
 
 	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args) throws PageException {
-		return Caster.toFunction(coll).callWithNamedValues(pc, Caster.toFunctionValues(args), true);
+		return Caster.toFunction(coll).callWithNamedValues(pc, UDFUtil.toFunctionValues(args), true);
 	}
 
 	// FUTURE add to loader
 	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args, int acIndex) throws PageException {
 		UDF fn = Caster.toFunction(coll);
 		if (fn instanceof UDFImpl) {
-			return ((UDFImpl) fn).callWithNamedValues(pc, null, Caster.toFunctionValues(args), true, acIndex);
+			return ((UDFImpl) fn).callWithNamedValues(pc, null, UDFUtil.toFunctionValues(args), true, acIndex);
 		}
-		return fn.callWithNamedValues(pc, Caster.toFunctionValues(args), true);
+		return fn.callWithNamedValues(pc, UDFUtil.toFunctionValues(args), true);
 	}
 
 	public static boolean hasDebugOptions(PageContext pc, int option) {

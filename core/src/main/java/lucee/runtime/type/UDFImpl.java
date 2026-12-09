@@ -69,6 +69,11 @@ import lucee.runtime.writer.BodyContentUtil;
  */
 public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, CacheObject {
 
+	// no argumentCollection — skip the flatten entirely
+	public static final int ARGCOLL_IDX_NONE = -1;
+	// argumentCollection present, position unknown — backwards compat, the caller has a struct but no acIndex
+	public static final int ARGCOLL_IDX_UNKNOWN = Integer.MAX_VALUE;
+
 	private static final long serialVersionUID = -7288148349256615519L; // do not change
 
 	protected Component ownerComponent;
@@ -284,8 +289,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int acIndex ) throws PageException {
 		// argumentCollection
-		if ( acIndex != -1 ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
-		// print.out(values.size());
+		if ( acIndex != ARGCOLL_IDX_NONE ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
 		Object value;
 		Collection.Key name;
 		boolean fns = pc.getFullNullSupport();
@@ -344,7 +348,6 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			pos++;
 		}
 		newArgs.set(name, rest);
-		newArgs.set(name, rest);
 	}
 
 	private static ExpressionException requiredParameterException( FunctionArgument funcArg, String functionName ) {
@@ -362,12 +365,12 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, Struct values, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, null, values, doIncludePath, -1) : _call(pc, null, null, values, doIncludePath, null, -1);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, null, values, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, null, null, values, doIncludePath, null, ARGCOLL_IDX_NONE);
 	}
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Struct values, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, Integer.MAX_VALUE) : _call(pc, calledName, null, values, doIncludePath, null, Integer.MAX_VALUE);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, ARGCOLL_IDX_UNKNOWN) : _call(pc, calledName, null, values, doIncludePath, null, ARGCOLL_IDX_UNKNOWN);
 	}
 
 	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Struct values, boolean doIncludePath, int acIndex) throws PageException {
@@ -376,12 +379,12 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	@Override
 	public Object call(PageContext pc, Object[] args, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, args, null, doIncludePath, -1) : _call(pc, null, args, null, doIncludePath, null, -1);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, args, null, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, null, args, null, doIncludePath, null, ARGCOLL_IDX_NONE);
 	}
 
 	@Override
 	public Object call(PageContext pc, Collection.Key calledName, Object[] args, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, -1) : _call(pc, calledName, args, null, doIncludePath, null, -1);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, calledName, args, null, doIncludePath, null, ARGCOLL_IDX_NONE);
 	}
 
 	private boolean hasCachedWithin(PageContext pc) {
@@ -891,13 +894,13 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			try {
 				if (arguments instanceof Struct) {
 					// the duplicate stays here, not in fillArguments: this struct is the caller's, and the fill reads by removing
-					fillArguments(pc, getFunctionArguments(), null, (Struct) Duplicator.duplicate(arguments, false), newArgs, count, -1 );
+					fillArguments(pc, getFunctionArguments(), null, (Struct) Duplicator.duplicate(arguments, false), newArgs, count, ARGCOLL_IDX_NONE );
 					return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 				}
 				if (Decision.isCastableToArray(arguments)) {
 					Object[] arr = Caster.toNativeArray(arguments, null);
 					if (arr != null) {
-						fillArguments(pc, getFunctionArguments(), arr, null, newArgs, argumentCount( arr, null ), -1 );
+						fillArguments(pc, getFunctionArguments(), arr, null, newArgs, argumentCount( arr, null ), ARGCOLL_IDX_NONE );
 						return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 					}
 				}
