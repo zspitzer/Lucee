@@ -54,7 +54,8 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			// ACF 2025 agrees: a positional key maps to the declared arg at its OWN integer, not at
 			// its position within the iteration. Lucee <= 8.0.0.172 misrouted by iteration ordinal
 			// here ( b=V3 c=V4 ); fixed to match ACF, ticket pending.
-			xit( title="02 forward after deleting the first named key — remaining int keys keep their own slots", body=function() {
+			// pre-fix: i counts source keys, so [2] lands on funcArgs[0] (slot a) instead of slot b
+			it( title="02 forward after deleting the first named key — remaining int keys keep their own slots", body=function() {
 				var args = fwdDeleteFirst( "V1", "V2", "V3", "V4" );
 				expect( isNull( args.b ) ).toBeTrue();
 				expect( args.c ).toBe( "V3" );
@@ -64,7 +65,8 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			});
 
 			// ACF 2025 agrees: d=V4 e=V5. Same misroute family as case 02 ( pre-fix Lucee: c=V4 d=V5 ).
-			xit( title="03 forward after deleting a middle named key — int keys keep their own slots", body=function() {
+			// pre-fix: same misroute — [3]/[4] land on funcArgs[1]/[2] instead of slots c/d
+			it( title="03 forward after deleting a middle named key — int keys keep their own slots", body=function() {
 				var args = fwdDeleteMiddle( "V1", "V2", "V3", "V4", "V5" );
 				expect( isNull( args.c ) ).toBeTrue();
 				expect( args.d ).toBe( "V4" );
@@ -84,10 +86,11 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 			// ACF 2025 agrees on the slots: c=NAMED d=V4, the colliding int key [3] strands as a
 			// leftover key. Pre-fix Lucee: b=V3 c=NAMED d=V4, no strand.
+			// pre-fix: [3] lands on funcArgs[1] (slot b), named c never collides, no strand
 			// DIVERGENCE on the positional view of the strand: Lucee resolves arguments[ 3 ]
 			// key-first, so the stranded key [3] SHADOWS slot 3 ( V3 twice, NAMED only reachable
 			// by name ); ACF reads byPos purely positionally ( [<null>,<null>,NAMED,V4,<null>,V2,V3] ).
-			xit( title="05 named arg collides with an int key's slot — named wins, int key strands as leftover", body=function() {
+			it( title="05 named arg collides with an int key's slot — named wins, int key strands as leftover", body=function() {
 				var args = fwdCollision( "V1", "V2", "V3", "V4" );
 				expect( args.c ).toBe( "NAMED" );
 				expect( args.d ).toBe( "V4" );

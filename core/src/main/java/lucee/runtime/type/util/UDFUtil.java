@@ -209,13 +209,17 @@ public final class UDFUtil {
 	private static void flattenArgumentFast(Struct values, Argument argColl, FunctionArgument[] funcArgs) {
 		Iterator<Key> it = argColl.keyIterator();
 		Key k;
-		int i = -1;
 		while (it.hasNext()) {
-			i++;
 			k = it.next();
-			if (funcArgs.length > i && k instanceof ArgumentIntKey) {
-				if (!values.containsKey(funcArgs[i].getName())) values.setEL(funcArgs[i].getName(), argColl.get(k, Argument.NULL));
-				else values.setEL(k, argColl.get(k, Argument.NULL));
+			if (k instanceof ArgumentIntKey) {
+				int pos = ((ArgumentIntKey) k).getIntKey() - 1;
+				if (funcArgs.length > pos) {
+					if (!values.containsKey(funcArgs[pos].getName())) values.setEL(funcArgs[pos].getName(), argColl.get(k, Argument.NULL));
+					else values.setEL(k, argColl.get(k, Argument.NULL));
+				}
+				else if (!values.containsKey(k)) {
+					values.setEL(k, argColl.get(k, Argument.NULL));
+				}
 			}
 			else if (!values.containsKey(k)) {
 				values.setEL(k, argColl.get(k, Argument.NULL));
@@ -226,9 +230,8 @@ public final class UDFUtil {
 	private static void flattenArgumentRest(Struct values, Argument argColl, FunctionArgument[] funcArgs, int restIndex) {
 		Iterator<Key> it = argColl.keyIterator();
 		Key k;
-		int i = -1;
+		int surplus = restIndex + 1;
 		while (it.hasNext()) {
-			i++;
 			k = it.next();
 			// LDEV-6947: every positional key at or past the rest parameter
 			// must stay positional, so defineArguments can gather the surplus
@@ -239,17 +242,23 @@ public final class UDFUtil {
 			if (k instanceof ArgumentIntKey) {
 				int idx = ((ArgumentIntKey) k).getIntKey() - 1;
 				if (idx >= restIndex) {
-					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
+					// renumber surplus to be contiguous from restIndex+1 so
+					// resolveRest's contiguous probe finds them
+					Collection.Key sk = ArgumentIntKey.init(surplus++);
+					if (!values.containsKey(sk)) values.setEL(sk, argColl.get(k, Argument.NULL));
 					continue;
 				}
-			}
-			if (funcArgs.length > i && k instanceof ArgumentIntKey) {
-				// Never write a scalar onto the rest parameter via the loop index.
-				if (i == restIndex) {
-					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
+				// non-surplus int key: route to its declared slot by position
+				if (funcArgs.length > idx) {
+					if (idx == restIndex) {
+						if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
+					}
+					else if (!values.containsKey(funcArgs[idx].getName())) values.setEL(funcArgs[idx].getName(), argColl.get(k, Argument.NULL));
+					else values.setEL(k, argColl.get(k, Argument.NULL));
 				}
-				else if (!values.containsKey(funcArgs[i].getName())) values.setEL(funcArgs[i].getName(), argColl.get(k, Argument.NULL));
-				else values.setEL(k, argColl.get(k, Argument.NULL));
+				else if (!values.containsKey(k)) {
+					values.setEL(k, argColl.get(k, Argument.NULL));
+				}
 			}
 			else if (!values.containsKey(k)) {
 				values.setEL(k, argColl.get(k, Argument.NULL));

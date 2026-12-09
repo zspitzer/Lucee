@@ -302,7 +302,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			// rest parameter
 			if (i == restIndex) {
 				resolveRest(pc, funcArgs, values, newArgs, i, name, value, _null);
-				return;
+				break;
 			}
 			if (value != _null) {
 				newArgs.set(name, value == null ? nullOrDefault(pc, funcArgs[i], i, _null) : castToAndClone(pc, funcArgs[i], value, i + 1, fns));
