@@ -32,6 +32,7 @@ import lucee.commons.io.log.LogUtil;
 import lucee.commons.lang.CFTypes;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.commons.lang.StringUtil;
+import lucee.runtime.Component;
 import lucee.runtime.PageContext;
 import lucee.runtime.config.NullSupportHelper;
 import lucee.runtime.exp.ExpressionException;
@@ -873,26 +874,29 @@ public final class VariableUtilImpl implements VariableUtil {
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int acIndex) throws PageException {
 		// LDEV-2924: query.recordcount, query.currentrow and query.columnlist behave like their value
 		if (coll instanceof QueryColumnRef) coll = ((QueryColumnRef) coll).get(pc);
-		int cap = args.length;
-		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
-		Struct values = UDFUtil.toFunctionValues(args, cap);
 
 		// Objects
 		if (coll instanceof Objects) {
-			return ((Objects) coll).callWithNamedValues(pc, key, values);
+			if (!(coll instanceof Component)) {
+				Object prop = ((Objects) coll).get(pc, key, null);
+				if (prop instanceof UDFImpl) {
+					return ((UDFImpl) prop).callWithNamedValues(pc, key, args, acIndex);
+				}
+			}
+			return ((Objects) coll).callWithNamedValues(pc, key, toFunctionValues(args, acIndex));
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
 		if (prop instanceof UDFImpl) {
-			return ((UDFImpl) prop).callWithNamedValues(pc, key, values, false, acIndex);
+			return ((UDFImpl) prop).callWithNamedValues(pc, key, args, acIndex);
 		}
 		if (prop instanceof UDF) {
-			return ((UDF) prop).callWithNamedValues(pc, key, values, false);
+			return ((UDF) prop).callWithNamedValues(pc, key, toFunctionValues(args, acIndex), false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			return MemberUtil.callWithNamedValues(pc, coll, key, values, CFTypes.TYPE_STRING, "string");
+			return MemberUtil.callWithNamedValues(pc, coll, key, toFunctionValues(args, acIndex), CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {
@@ -900,6 +904,12 @@ public final class VariableUtilImpl implements VariableUtil {
 		}
 
 		throw new ExpressionException("No matching Method/Function [" + key + "] for call with named arguments found ");
+	}
+
+	private static Struct toFunctionValues(Object[] args, int acIndex) throws ExpressionException {
+		int cap = args.length;
+		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		return UDFUtil.toFunctionValues(args, cap);
 	}
 
 	@Override

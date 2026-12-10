@@ -377,6 +377,17 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, acIndex) : _call(pc, calledName, null, values, doIncludePath, null, acIndex);
 	}
 
+	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int acIndex) throws PageException {
+		return callWithNamedValues(pc, calledName, args, acIndex, false);
+	}
+
+	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int acIndex, boolean doIncludePath) throws PageException {
+		int cap = args.length;
+		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		Struct values = UDFUtil.toFunctionValues(args, cap);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, acIndex) : _call(pc, calledName, null, values, doIncludePath, null, acIndex);
+	}
+
 	@Override
 	public Object call(PageContext pc, Object[] args, boolean doIncludePath) throws PageException {
 		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, args, null, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, null, args, null, doIncludePath, null, ARGCOLL_IDX_NONE);
