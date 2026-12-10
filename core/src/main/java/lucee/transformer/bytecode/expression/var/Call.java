@@ -3,6 +3,8 @@ package lucee.transformer.bytecode.expression.var;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.GeneratorAdapter;
@@ -57,22 +59,33 @@ public final class Call extends ExpressionBase implements Func {
 		ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, args.toArray(new Expression[args.size()]));
 
 		boolean named = namedArgs(bc);
-		if (named) ga.push(getAcIndex());
+		if (named) ga.push(getCallShape());
 		ga.invokeStatic(Types.PAGE_CONTEXT_UTIL, named ? GET_FUNCTION_WITH_NAMED_ARGS_KEY : GET_FUNCTION_KEY);
 		return Types.OBJECT;
 	}
 
-	private int getAcIndex() {
+	private int getCallShape() {
+		int acIdx = -1;
+		boolean safe = true;
+		Set<String> seen = null;
 		for (int i = 0; i < args.size(); i++) {
 			Argument arg = args.get(i);
 			if (arg instanceof NamedArgument) {
 				Expression name = ((NamedArgument) arg).getName();
 				if (name instanceof LitString) {
-					if ("argumentCollection".equalsIgnoreCase(((LitString) name).getString())) return i;
+					String s = ((LitString) name).getString();
+					if ("argumentCollection".equalsIgnoreCase(s)) {
+						acIdx = i;
+					} else {
+						if (seen == null) seen = new HashSet<>();
+						if (!seen.add(s.toLowerCase())) safe = false;
+					}
+				} else {
+					safe = false;
 				}
 			}
 		}
-		return -1;
+		return (acIdx & FunctionMember.CALLSHAPE_AC_MASK) | (safe ? FunctionMember.CALLSHAPE_SAFE : 0);
 	}
 
 	private boolean namedArgs(BytecodeContext bc) throws TransformerException {

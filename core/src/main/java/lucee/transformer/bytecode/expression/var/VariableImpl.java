@@ -869,7 +869,7 @@ public final class VariableImpl extends ExpressionBase implements Variable {
 		else type = TWO;
 		GeneratorAdapter ga = bc.getAdapter();
 		if (udf.hasNamedArgs()) {
-			if (type == TWO) ga.push(udf.getAcIndex());
+			if (type == TWO) ga.push(udf.getCallShape());
 			ga.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS[type]);
 		}
 		else {

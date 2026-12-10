@@ -88,7 +88,7 @@ public class Assign extends ExpressionBase {
 	// Object getFunction (Object,String,Object[])
 	private final static Method GET_FUNCTION_KEY = new Method("getFunction", Types.OBJECT, new Type[] { Types.OBJECT, CK, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (Object,Key,Object[],int acIndex)
+	// Object getFunctionWithNamedValues (Object,Key,Object[],int callShape)
 	private final static Method GET_FUNCTION_WITH_NAMED_ARGS_KEY = new Method("getFunctionWithNamedValues", Types.OBJECT, new Type[] { Types.OBJECT, CK, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
 	private static final Method DATA_MEMBER_INIT = new Method("<init>", Types.VOID, new Type[] { Types.INT_VALUE, Types.INT_VALUE, Types.OBJECT });
@@ -232,7 +232,7 @@ public class Assign extends ExpressionBase {
 				getFactory().registerKey(bc, udf.getName(), false);
 				ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, udf.getArguments());
 				if (udf.hasNamedArgs()) {
-					adapter.push(udf.getAcIndex());
+					adapter.push(udf.getCallShape());
 					adapter.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS_KEY);
 				}
 				else {

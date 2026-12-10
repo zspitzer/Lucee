@@ -106,6 +106,52 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( structKeyList( args ) ).toBe( "a,b,c,d,e" );
 			});
 
+			// Case 06 is the pour-side collision: a named key and an AC key share the same name.
+			// The named key wins because `values` already holds it when the pour hits `containsKey`.
+			// Cases 06a-06d pin the birth-side: what happens when the call site itself carries
+			// duplicate literal names, before any AC is involved. The dup merge is `toFunctionValues`
+			//'s `setEL` loop -- last-write-wins through the holder's scan. T3's distinctness tag
+			// reads at this site: 06a/06b are the dup shapes the tag must withhold from, 06c/06d
+			// are the shapes it must not false-positive on.
+
+			// Two literal `a` names at the call site. The parser appends both entries, the emitter
+			// writes both, so the array is [FV(a,1), FV(a,2), FV(b,3)]. `setEL` merges last-write-
+			// wins: a=2. A blind `commit()` would publish both and flip to first-wins -- that is the
+			// proof the tag needs.
+			it( title="06a duplicate literal names at the call site -- last-write-wins", body=function() {
+				var args = target( a = 1, a = 2, b = 3 );
+				expect( args.a ).toBe( 2 );
+				expect( args.b ).toBe( 3 );
+			});
+
+			// Same shape through a CFC method -- the Objects branch. The dup arrives via
+			// `callWithNamedValues` on `ComponentImpl`, not the bare UDF path. Same merge,
+			// different dispatch route.
+			it( title="06b duplicate literal names via CFC method -- last-write-wins", body=function() {
+				var c = new argcoll.Callee();
+				var args = c.method( a = 1, a = 2, b = 3 );
+				expect( args.a ).toBe( 2 );
+				expect( args.b ).toBe( 3 );
+			});
+
+			// Dynamic name + literal name. `#x#=` resolves the name to the variable's string
+			// (`x`), not its value -- so the keys are `x` and `a`, different keys entirely, no
+			// collision. The tag's walk sees a non-`LitString` name and withholds (conservative),
+			// but the merge path is a no-op here -- there is nothing to merge.
+			it( title="06c dynamic name + literal name -- different keys, no collision", body=function() {
+				var x = "x";
+				var args = target( "#x#" = 9, a = 2 );
+				expect( args.a ).toBe( 2 );
+				expect( args.x ).toBe( 9 );
+			});
+
+			// Control: distinct literal names, no dup. The tag fires, blind fill is safe.
+			it( title="06d control -- distinct literal names", body=function() {
+				var args = target( a = 1, b = 3 );
+				expect( args.a ).toBe( 1 );
+				expect( args.b ).toBe( 3 );
+			});
+
 			// ACF 2025 agrees: b=V2 c=V3, p1 leftover
 			it( title="07 forwarded scope holding an int-key tail — tail routes positionally", body=function() {
 				var args = fwdTail( "V1", "V2", "V3" );

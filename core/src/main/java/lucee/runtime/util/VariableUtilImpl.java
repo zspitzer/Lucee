@@ -871,7 +871,7 @@ public final class VariableUtilImpl implements VariableUtil {
 		return -1;
 	}
 
-	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int acIndex) throws PageException {
+	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args, int callShape) throws PageException {
 		// LDEV-2924: query.recordcount, query.currentrow and query.columnlist behave like their value
 		if (coll instanceof QueryColumnRef) coll = ((QueryColumnRef) coll).get(pc);
 
@@ -880,23 +880,23 @@ public final class VariableUtilImpl implements VariableUtil {
 			if (!(coll instanceof Component)) {
 				Object prop = ((Objects) coll).get(pc, key, null);
 				if (prop instanceof UDFImpl) {
-					return ((UDFImpl) prop).callWithNamedValues(pc, key, args, acIndex);
+					return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
 				}
 			}
-			return ((Objects) coll).callWithNamedValues(pc, key, toFunctionValues(args, acIndex));
+			return ((Objects) coll).callWithNamedValues(pc, key, toFunctionValues(args, callShape));
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
 		if (prop instanceof UDFImpl) {
-			return ((UDFImpl) prop).callWithNamedValues(pc, key, args, acIndex);
+			return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
 		}
 		if (prop instanceof UDF) {
-			return ((UDF) prop).callWithNamedValues(pc, key, toFunctionValues(args, acIndex), false);
+			return ((UDF) prop).callWithNamedValues(pc, key, toFunctionValues(args, callShape), false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			return MemberUtil.callWithNamedValues(pc, coll, key, toFunctionValues(args, acIndex), CFTypes.TYPE_STRING, "string");
+			return MemberUtil.callWithNamedValues(pc, coll, key, toFunctionValues(args, callShape), CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {
@@ -906,9 +906,10 @@ public final class VariableUtilImpl implements VariableUtil {
 		throw new ExpressionException("No matching Method/Function [" + key + "] for call with named arguments found ");
 	}
 
-	private static Struct toFunctionValues(Object[] args, int acIndex) throws ExpressionException {
+	private static Struct toFunctionValues(Object[] args, int callShape) throws ExpressionException {
 		int cap = args.length;
-		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		int ac = callShape & UDFImpl.CALLSHAPE_AC_MASK;
+		if (ac != UDFImpl.CALLSHAPE_NONE) cap = UDFUtil.capForAC((FunctionValue) args[ac], cap);
 		return UDFUtil.toFunctionValues(args, cap);
 	}
 

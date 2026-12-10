@@ -292,13 +292,14 @@ public final class PageContextUtil {
 	}
 
 	// FUTURE add to loader
-	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args, int acIndex) throws PageException {
+	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args, int callShape) throws PageException {
 		UDF fn = Caster.toFunction(coll);
 		if (fn instanceof UDFImpl) {
-			return ((UDFImpl) fn).callWithNamedValues(pc, null, args, acIndex, true);
+			return ((UDFImpl) fn).callWithNamedValues(pc, null, args, callShape, true);
 		}
 		int cap = args.length;
-		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		int ac = callShape & UDFImpl.CALLSHAPE_AC_MASK;
+		if (ac != UDFImpl.CALLSHAPE_NONE) cap = UDFUtil.capForAC((FunctionValue) args[ac], cap);
 		return fn.callWithNamedValues(pc, UDFUtil.toFunctionValues(args, cap), true);
 	}
 

@@ -27,7 +27,13 @@ import lucee.transformer.expression.var.NamedArgument;
 import lucee.transformer.expression.var.NamedMember;
 import lucee.transformer.expression.var.Variable;
 
+import java.util.HashSet;
+import java.util.Set;
 public abstract class FunctionMember implements NamedMember, Member, Func {
+
+	public static final int CALLSHAPE_AC_MASK = 0x7FFF;
+	public static final int CALLSHAPE_NONE = CALLSHAPE_AC_MASK;
+	public static final int CALLSHAPE_SAFE = 1 << 16;
 	private Argument[] arguments = new Argument[0];
 	private boolean _hasNamedArgs;
 	private Variable parent;
@@ -133,20 +139,32 @@ public abstract class FunctionMember implements NamedMember, Member, Func {
 	}
 
 	/**
-	 * Returns the index of the argumentCollection named argument, or -1 if absent.
-	 * Only literal names are matched — dynamic names (#var#=x) return -1 and fall back to the probe.
+	 * Returns the call shape: bits 0-15 = acIndex (0-based, 0x7FFF = none), bit 16 = safe.
+	 * Safe means all literal named-arg argument names are distinct and no dynamic names exist.
+	 * The dup detection falls out of the same walk that finds argumentCollection.
 	 */
-	public int getAcIndex() {
-		if (!_hasNamedArgs) return -1;
+	public int getCallShape() {
+		if (!_hasNamedArgs) return CALLSHAPE_NONE;
+		int acIdx = -1;
+		boolean safe = true;
+		Set<String> seen = null;
 		for (int i = 0; i < arguments.length; i++) {
 			Argument arg = arguments[i];
 			if (arg instanceof NamedArgument) {
 				Expression name = ((NamedArgument) arg).getName();
 				if (name instanceof LitString) {
-					if ("argumentCollection".equalsIgnoreCase(((LitString) name).getString())) return i;
+					String s = ((LitString) name).getString();
+					if ("argumentCollection".equalsIgnoreCase(s)) {
+						acIdx = i;
+					} else {
+						if (seen == null) seen = new HashSet<>();
+						if (!seen.add(s.toLowerCase())) safe = false;
+					}
+				} else {
+					safe = false;
 				}
 			}
 		}
-		return -1;
+		return (acIdx & CALLSHAPE_AC_MASK) | (safe ? CALLSHAPE_SAFE : 0);
 	}
 }

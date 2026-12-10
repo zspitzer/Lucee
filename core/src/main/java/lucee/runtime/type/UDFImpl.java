@@ -69,11 +69,14 @@ import lucee.runtime.writer.BodyContentUtil;
  */
 public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, CacheObject {
 
+	// callShape encoding: bits 0-15 = acIndex, bit 16 = safe (no dup literal argument names)
 	// no argumentCollection — skip the flatten entirely
 	public static final int ARGCOLL_IDX_NONE = -1;
-	// argumentCollection present, position unknown — backwards compat, the caller has a struct but no acIndex
-	public static final int ARGCOLL_IDX_UNKNOWN = Integer.MAX_VALUE;
-
+	public static final int CALLSHAPE_AC_MASK = 0x7FFF;
+	public static final int CALLSHAPE_NONE = CALLSHAPE_AC_MASK;
+	public static final int CALLSHAPE_SAFE = 1 << 16;
+	// argumentCollection present, position unknown — backwards compat, the caller has a struct but no callShape
+	public static final int ARGCOLL_IDX_UNKNOWN = CALLSHAPE_AC_MASK - 1;
 	private static final long serialVersionUID = -7288148349256615519L; // do not change
 
 	protected Component ownerComponent;
@@ -280,16 +283,16 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		}
 	}
 
-	private void defineArguments( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int argCount, int acIndex ) throws PageException {
+	private void defineArguments( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int argCount, int callShape ) throws PageException {
 		// No batch on this lane. {@code values} is an arbitrary Struct, so entryIterator() can yield two keys that
 		// equal each other (a Map-backed or custom StructSupport), and the walk writes whichever key it was handed -
 		// a distinctness proof is not available here. write through set() and let the scope rule on duplicates.
-		resolveValues( pc, funcArgs, values, newArgs, acIndex );
+		resolveValues( pc, funcArgs, values, newArgs, callShape );
 	}
 
-	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int acIndex ) throws PageException {
+	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int callShape ) throws PageException {
 		// argumentCollection
-		if ( acIndex != ARGCOLL_IDX_NONE ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
+		if ( ( callShape & CALLSHAPE_AC_MASK ) != CALLSHAPE_NONE ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
 		Object value;
 		Collection.Key name;
 		boolean fns = pc.getFullNullSupport();
@@ -373,19 +376,20 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, ARGCOLL_IDX_UNKNOWN) : _call(pc, calledName, null, values, doIncludePath, null, ARGCOLL_IDX_UNKNOWN);
 	}
 
-	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Struct values, boolean doIncludePath, int acIndex) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, acIndex) : _call(pc, calledName, null, values, doIncludePath, null, acIndex);
+	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Struct values, boolean doIncludePath, int callShape) throws PageException {
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, callShape) : _call(pc, calledName, null, values, doIncludePath, null, callShape);
 	}
 
-	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int acIndex) throws PageException {
-		return callWithNamedValues(pc, calledName, args, acIndex, false);
+	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int callShape) throws PageException {
+		return callWithNamedValues(pc, calledName, args, callShape, false);
 	}
 
-	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int acIndex, boolean doIncludePath) throws PageException {
+	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int callShape, boolean doIncludePath) throws PageException {
 		int cap = args.length;
-		if (acIndex >= 0) cap = UDFUtil.capForAC((FunctionValue) args[acIndex], cap);
+		int ac = callShape & CALLSHAPE_AC_MASK;
+		if (ac != CALLSHAPE_NONE) cap = UDFUtil.capForAC((FunctionValue) args[ac], cap);
 		Struct values = UDFUtil.toFunctionValues(args, cap);
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, acIndex) : _call(pc, calledName, null, values, doIncludePath, null, acIndex);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, callShape) : _call(pc, calledName, null, values, doIncludePath, null, callShape);
 	}
 
 	@Override
@@ -409,7 +413,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		return pc.getCachedWithin(Config.CACHEDWITHIN_FUNCTION);
 	}
 
-	private Object _callCachedWithin(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, int acIndex) throws PageException {
+	private Object _callCachedWithin(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, int callShape) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 
 		int argCount = argumentCount( args, values );
@@ -417,7 +421,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		// no try/finally: only writeCacheItem and _call recycle this scope, and they run on every non-throwing path.
 		// A throw before the first return strands it for the GC - a missed pool return, not a leak.
 		// the same builder _call uses, so this site and getCacheId cannot diverge from the call that fills the scope
-		fillArguments(pci, getFunctionArguments(), args, values, newArgs, argCount, acIndex);
+		fillArguments(pci, getFunctionArguments(), args, values, newArgs, argCount, callShape);
 
 		Object cachedWithin = getCachedWithin(pc);
 		String cacheId = CacheHandlerCollectionImpl.createId(this, null, newArgs);
@@ -427,19 +431,19 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		if (entry != null) return writeCacheItem(pci, entry, newArgs);
 
 		// LDEV-1360: cold cache, only one call per cache key executes the function, concurrent calls wait for it
-		if (cacheHandler == null) return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, null, cacheId, cachedWithin, acIndex);
+		if (cacheHandler == null) return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, null, cacheId, cachedWithin, callShape);
 
 		final String flightKey = pc.getConfig().getIdentification().getId() + ":" + cacheId;
 		Flight mine = new Flight();
 		Flight other = IN_FLIGHT.putIfAbsent(flightKey, mine);
 		if (other == null || other.owner == mine.owner) {
 			// we are the first (or the function calls itself with the same arguments, then waiting would be a deadlock)
-			if (other != null) return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, acIndex);
+			if (other != null) return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, callShape);
 			try {
 				// a call that finished since we checked the cache
 				entry = getCacheItem(pc, cacheHandler, cacheId, cachedWithin);
 				if (entry != null) return writeCacheItem(pci, entry, newArgs);
-				return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, acIndex);
+				return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, callShape);
 			}
 			finally {
 				IN_FLIGHT.remove(flightKey, mine);
@@ -460,7 +464,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		if (entry != null) return writeCacheItem(pci, entry, newArgs);
 
 		// the other call failed (or did not cache), we execute the function ourself
-		return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, acIndex);
+		return executeAndCache(pci, calledName, args, values, doIncludePath, newArgs, cacheHandler, cacheId, cachedWithin, callShape);
 	}
 
 	private static final ConcurrentHashMap<String, Flight> IN_FLIGHT = new ConcurrentHashMap<String, Flight>();
@@ -495,7 +499,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	}
 
 	private Object executeAndCache(PageContextImpl pci, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, Argument newArgs, CacheHandler cacheHandler,
-			String cacheId, Object cachedWithin, int acIndex) throws PageException {
+			String cacheId, Object cachedWithin, int callShape) throws PageException {
 		// cached item not found, process and cache result if needed
 		long start = System.nanoTime();
 
@@ -503,7 +507,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		BodyContent bc = pci.pushBody();
 
 		try {
-			Object rtn = _call(pci, calledName, args, values, doIncludePath, newArgs, acIndex);
+			Object rtn = _call(pci, calledName, args, values, doIncludePath, newArgs, callShape);
 
 			if (cacheHandler != null) {
 				String out = bc.getString();
@@ -533,7 +537,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	 * Fills {@code newArgs} in place and never swaps it, because the caller keeps ownership of the pooled scope and
 	 * owns the recycle.
 	 */
-	private void fillArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount, int acIndex) throws PageException {
+	private void fillArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount, int callShape) throws PageException {
 		if (args != null) {
 			if (canUseFastPath && values == null) {
 				defineArgumentsFast(pci, funcArgs, args, newArgs, argCount);
@@ -543,11 +547,11 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			}
 		}
 		else {
-			defineArguments(pci, funcArgs, values, newArgs, argCount, acIndex);
+			defineArguments(pci, funcArgs, values, newArgs, argCount, callShape);
 		}
 	}
 
-	private Object _call(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, Argument newArgs, int acIndex) throws PageException {
+	private Object _call(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, Argument newArgs, int callShape) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 		boolean existingNewArgs = newArgs != null;
 		FunctionArgument[] funcArgs = getFunctionArguments();
@@ -607,7 +611,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 					// (the scopebind-plain floor) C2 can eliminate the dead fill inline instead of carrying its
 					// register pressure and profile data into the caller. fillArguments itself stays guard-free --
 					// its other callers pass counts they have already proven.
-					if ( argCount > 0 ) fillArguments(pci, funcArgs, args, values, newArgs, argCount, acIndex);
+					if ( argCount > 0 ) fillArguments(pci, funcArgs, args, values, newArgs, argCount, callShape);
 				}
 
 				// Debugger frame support - capture scopes for external debuggers

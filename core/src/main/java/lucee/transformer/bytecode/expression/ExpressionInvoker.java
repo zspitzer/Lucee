@@ -57,7 +57,7 @@ public final class ExpressionInvoker extends ExpressionBase implements Invoker {
 	// Object getFunction (Object,String,Object[])
 	private final static Method GET_FUNCTION = new Method("getFunction", Types.OBJECT, new Type[] { Types.OBJECT, Types.STRING, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (Object,String,Object[],int acIndex)
+	// Object getFunctionWithNamedValues (Object,String,Object[],int callShape)
 	private final static Method GET_FUNCTION_WITH_NAMED_ARGS = new Method("getFunctionWithNamedValues", Types.OBJECT,
 			new Type[] { Types.OBJECT, Types.STRING, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
@@ -105,7 +105,7 @@ public final class ExpressionInvoker extends ExpressionBase implements Invoker {
 				ExpressionUtil.writeOutExpressionArray(bc, Types.OBJECT, udf.getArguments());
 
 				if (udf.hasNamedArgs()) {
-					adapter.push(udf.getAcIndex());
+					adapter.push(udf.getCallShape());
 					adapter.invokeVirtual(Types.PAGE_CONTEXT_IMPL, GET_FUNCTION_WITH_NAMED_ARGS);
 				}
 				else {
