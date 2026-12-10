@@ -907,10 +907,7 @@ public final class VariableUtilImpl implements VariableUtil {
 	}
 
 	private static Struct toFunctionValues(Object[] args, int callShape) throws ExpressionException {
-		int cap = args.length;
-		int ac = callShape & UDFImpl.CALLSHAPE_AC_MASK;
-		if (ac != UDFImpl.CALLSHAPE_NONE) cap = UDFUtil.capForAC((FunctionValue) args[ac], cap);
-		return UDFUtil.toFunctionValues(args, cap);
+		return UDFUtil.toFunctionValues(args, callShape);
 	}
 
 	@Override

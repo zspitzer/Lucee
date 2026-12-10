@@ -519,31 +519,52 @@ public final class UDFUtil {
 		return fallback;
 	}
 
-	public static Struct toFunctionValues(Object[] args, int cap) throws ExpressionException {
-		Struct sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
-		for (int i = 0; i < args.length; i++) {
-			if (args[i] instanceof FunctionValueImpl) {
+	/**
+	 * Fold the caller's FunctionValueImpl[] into a values struct. When the call shape carries the
+	 * safe bit, every literal name is distinct — blind batch fill. Otherwise setEL merge
+	 * (last-write-wins on dups).
+	 */
+	public static Struct toFunctionValues(Object[] args, int callShape) throws ExpressionException {
+		int cap = args.length;
+		int ac = callShape & UDFImpl.CALLSHAPE_AC_MASK;
+		if ( ac != UDFImpl.CALLSHAPE_NONE ) cap = capForAC( (FunctionValue) args[ac], cap );
+		if ( ( callShape & UDFImpl.CALLSHAPE_SAFE ) != 0 ) return blindFill( args, cap );
+		return mergedFill( args, 0, args.length, cap );
+	}
+
+	public static Struct toFunctionValues(Object[] args) throws ExpressionException {
+		return toFunctionValues( args, UDFImpl.CALLSHAPE_NONE );
+	}
+
+	/**
+	 * Windowed setEL fold — the non-safe birth path and _CreateComponent's suffix-trim.
+	 */
+	public static Struct mergedFill(Object[] args, int offset, int len, int cap) throws ExpressionException {
+		StructImpl sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
+		for ( int i = offset; i < offset + len; i++ ) {
+			if ( args[i] instanceof FunctionValueImpl ) {
 				FunctionValueImpl value = (FunctionValueImpl) args[i];
-				sct.setEL(value.getNameAsKey(), value.getValue());
+				sct.setEL( value.getNameAsKey(), value.getValue() );
 			}
-			else throw missingArgumentNameException(args, i, 0);
+			else throw missingArgumentNameException( args, i, offset );
 		}
 		return sct;
 	}
 
-	public static Struct toFunctionValues(Object[] args) throws ExpressionException {
-		return toFunctionValues(args, 0, args.length);
-	}
-
-	public static Struct toFunctionValues(Object[] args, int offset, int len) throws ExpressionException {
-		Struct sct = new StructImpl(StructImpl.TYPE_KV_LINKED, len);
-		for (int i = offset; i < offset + len; i++) {
-			if (args[i] instanceof FunctionValueImpl) {
+	/**
+	 * Blind batch fill — the safe birth path. Every name is distinct by the compile-time tag.
+	 */
+	private static Struct blindFill(Object[] args, int cap) throws ExpressionException {
+		StructImpl sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
+		StructImpl.Batch batch = sct.batch( cap );
+		for ( int i = 0; i < args.length; i++ ) {
+			if ( args[i] instanceof FunctionValueImpl ) {
 				FunctionValueImpl value = (FunctionValueImpl) args[i];
-				sct.setEL(value.getNameAsKey(), value.getValue());
+				batch.put( value.getNameAsKey(), value.getValue() );
 			}
-			else throw missingArgumentNameException(args, i, offset);
+			else throw missingArgumentNameException( args, i, 0 );
 		}
+		batch.commit();
 		return sct;
 	}
 

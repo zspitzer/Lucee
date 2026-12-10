@@ -4788,12 +4788,11 @@ public final class Caster {
 		return UDFUtil.toFunctionValues(args);
 	}
 
-	/** @deprecated use {@link lucee.runtime.type.util.UDFUtil#toFunctionValues(Object[], int, int)} */
+	/** @deprecated use {@link lucee.runtime.type.util.UDFUtil#mergedFill(Object[], int, int, int)} */
 	@Deprecated
 	public static Struct toFunctionValues(Object[] args, int offset, int len) throws ExpressionException {
-		return UDFUtil.toFunctionValues(args, offset, len);
+		return UDFUtil.mergedFill( args, offset, len, len );
 	}
-
 	/**
 	 * casts a string to a Locale
 	 * 

@@ -93,7 +93,7 @@ public final class _CreateComponent {
 			if (objArr.length > (hasType ? 2 : 1)) { // we have arguments passed in
 				Object arg1 = objArr[0];
 				if (arg1 instanceof FunctionValue) {
-					Struct args = UDFUtil.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
+					Struct args = UDFUtil.mergedFill(objArr, 0, objArr.length - (hasType ? 2 : 1), objArr.length - (hasType ? 2 : 1));
 					EntityNew.setPropeties(pc, cfc, args, true);
 				}
 				else if (Decision.isStruct(arg1) && !Decision.isComponent(arg1) && objArr.length == (hasType ? 3 : 2)) { // we only do this in case there is only argument set,
@@ -122,7 +122,7 @@ public final class _CreateComponent {
 		// named arguments
 		else if (objArr[0] instanceof FunctionValue) {
 			if (cfc == null) throw new ApplicationException("named arguments are not supported with classes.");
-			Struct args = UDFUtil.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
+			Struct args = UDFUtil.mergedFill(objArr, 0, objArr.length - (hasType ? 2 : 1), objArr.length - (hasType ? 2 : 1));
 			rtn = cfc.callWithNamedValues(pc, initKey, args);
 		}
 		// no name arguments
