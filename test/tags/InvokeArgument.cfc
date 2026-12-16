@@ -78,8 +78,22 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( result.num.getClass().getName() ).toBe ( args.num.getClass().getName() );
 			});
 
+		});
+
+		describe( title="cfinvoke argumentCollection without component (variables-scope dispatch)", body=function() {
+
+			it( "passes required named args via attributeCollection", function() {
+				var obj = new invoke.InvokeAC();
+				expect( obj.locker() ).toBe( "got:hello" );
+			});
+
+			it( "passes required named args via direct argumentCollection attribute", function() {
+				var obj = new invoke.InvokeAC();
+				expect( obj.directAC() ).toBe( "got:direct" );
+			});
 
 		});
 	}
+
 
 }

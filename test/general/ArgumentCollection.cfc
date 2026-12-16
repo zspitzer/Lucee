@@ -106,10 +106,28 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( structKeyList( args ) ).toBe( "a,b,c,d,e" );
 			});
 
-			// Case 06 is the pour-side collision: a named key and an AC key share the same name.
+			// check 3: an UNDECLARED named arg beats its argColl twin — case 06 is the declared-name collision,
+			// this is the leftover collision: the named side wins and the dup entry tombstones, one x total
+			it( title="06b undeclared named arg beats its collection twin — named wins, one leftover key", body=function() {
+				var args = target( x = "NAMED", argumentCollection = { x: "COLL" } );
+				expect( args.x ).toBe( "NAMED" );
+				expect( structKeyList( args ) ).toBe( "a,b,c,d,e,x" );
+			});
+
+			// int-key parse traps: "0" must never index bridge[-1], "01" is not the canonical ArgumentIntKey
+			// string for 1, and a 10-digit key must not overflow-wrap into a slot — all three strand as leftovers
+			it( title="04b numeric-string traps — 0, 01 and a 10-digit key strand as leftovers, no slot routed", body=function() {
+				var args = target( argumentCollection = { "0": "V0", "01": "V01", "1234567890": "BIG" } );
+				expect( structKeyList( args ) ).toBe( "a,b,c,d,e,01,1234567890,0" );
+				expect( args[ "0" ] ).toBe( "V0" );
+				expect( args[ "01" ] ).toBe( "V01" );
+				expect( args[ "1234567890" ] ).toBe( "BIG" );
+			});
+
+			// Case 06 is the pour-side collision: a named key and an argColl key share the same name.
 			// The named key wins because `values` already holds it when the pour hits `containsKey`.
 			// Cases 06a-06d pin the birth-side: what happens when the call site itself carries
-			// duplicate literal names, before any AC is involved. The dup merge is `toFunctionValues`
+			// duplicate literal names, before any argColl is involved. The dup merge is `toFunctionValues`
 			//'s `setEL` loop -- last-write-wins through the holder's scan. T3's distinctness tag
 			// reads at this site: 06a/06b are the dup shapes the tag must withhold from, 06c/06d
 			// are the shapes it must not false-positive on.
@@ -812,6 +830,73 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			expect( r.b ).toBe( "BB" );
 		});
 		
+	});
+
+	describe( title="gap: born dup and bulk copy argColl shapes", body=function() {
+
+		// genuine java Map argColl: born dup, named side still wins collisions
+		it( title="07. LinkedHashMap argColl fills declared slots, named wins", body=function() {
+			var target = function( a, b ) { return arguments; };
+			var m = createObject( "java", "java.util.LinkedHashMap" ).init();
+			m.put( "a", "C1" );
+			m.put( "b", "C2" );
+			var r = target( a="N1", argumentCollection=m );
+			expect( r.a ).toBe( "N1" );
+			expect( r.b ).toBe( "C2" );
+		});
+
+		// {2:"INT", "2":"STR"} collapses to one entry, first wins (flattenMap guard - probed on the values lane)
+		it( title="08. Map int/string keys collapse, first wins", body=function() {
+			var target = function( a="DEF" ) { return arguments; };
+			var m = createObject( "java", "java.util.LinkedHashMap" ).init();
+			m.put( 2, "INT" );
+			m.put( "2", "STR" );
+			m.put( "a", "V1" );
+			var r = target( argumentCollection=m );
+			expect( structCount( r ) ).toBe( 2 );
+			expect( r[ 2 ] ).toBe( "INT" );
+		});
+
+		// null Map key converts to the "" key on the values lane, and on the born dup - pass [{a:"V1", null:"X"}] -> keys a,""
+		it( title="09. Map null key lands as the empty-string key", body=function() {
+			var target = function( a="DEF" ) { return arguments; };
+			var m = createObject( "java", "java.util.LinkedHashMap" ).init();
+			m.put( "a", "V1" );
+			m.put( nullValue(), "X" );
+			var r = target( argumentCollection=m );
+			expect( r.a ).toBe( "V1" );
+			expect( r[ "" ] ).toBe( "X" );
+		});
+
+		// java List argColl: int keys by position
+		it( title="10. ArrayList argColl fills by position", body=function() {
+			var target = function( a, b ) { return arguments; };
+			var l = createObject( "java", "java.util.ArrayList" ).init();
+			l.add( "L1" );
+			l.add( "L2" );
+			var r = target( argumentCollection=l );
+			expect( r.a ).toBe( "L1" );
+			expect( r.b ).toBe( "L2" );
+		});
+
+		// ArrayImpl argColl after a middle delete: positions stay contiguous from the caller's view
+		it( title="11. array argColl after deleteAt fills by surviving position", body=function() {
+			var target = function( a, b ) { return arguments; };
+			var arr = [ "V1", "V2", "V3" ];
+			arrayDeleteAt( arr, 2 );
+			var r = target( argumentCollection=arr );
+			expect( r.a ).toBe( "V1" );
+			expect( r.b ).toBe( "V3" );
+		});
+
+		// empty argColls of every shape: param keeps its default
+		it( title="12. empty Map/List/array argColls leave defaults alone", body=function() {
+			var target = function( a="DEF" ) { return arguments; };
+			expect( target( argumentCollection=[] ).a ).toBe( "DEF" );
+			expect( target( argumentCollection=createObject( "java", "java.util.LinkedHashMap" ).init() ).a ).toBe( "DEF" );
+			expect( target( argumentCollection=createObject( "java", "java.util.ArrayList" ).init() ).a ).toBe( "DEF" );
+		});
+
 	});
 
 }

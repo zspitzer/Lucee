@@ -5,9 +5,8 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 	 *
 	 * Pins flattenArgumentRest and resolveRest across every call shape:
 	 * direct positional, array collection, named collection, forwarded
-	 * arguments scope (pristine, after delete, rest-only callee), and
-	 * the no-stray-int-key invariant.
-	 *
+	 * arguments scope (pristine, after delete, rest-only callee), sparse
+	 * ordered-struct keys, and the no-stray-int-key invariant.
 	 * LDEV6947.cfc stays as the ticket pin.
 	 */
 
@@ -124,6 +123,69 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				} );
 				expect( intKeys ).toBe( [] );
 			});
+			// A gap in the keys does not end rest — "5" is a surplus positional like any other, gathered by
+			// its position, and no integer key may survive on arguments. The key is the position, so the
+			// array order comes from the keys, never from the collection's iteration order.
+			it( title="12. ordered struct argumentCollection — sparse int keys gather into rest, gaps close", body=function() {
+				var restTarget = function( a, ...rest ) { return arguments; }
+				var ac = structNew( "ordered" );
+				ac.a = "A1";
+				ac[ 2 ] = "S2";
+				ac[ 3 ] = "S3";
+				ac[ 5 ] = "S5";
+				var args = restTarget( argumentCollection = ac );
+				expect( args.a ).toBe( "A1" );
+				expect( args.rest ).toBe( [ "S2", "S3", "S5" ] );
+				expect( structKeyList( args ) ).toBe( "a,rest" );
+			});
+
+			// position, not insertion order: 2 is before 5 even though 5 was added first
+			it( title="13. ordered struct argumentCollection — rest is ordered by numeric position, not insertion", body=function() {
+				var restTarget = function( a, ...rest ) { return arguments; }
+				var ac = structNew( "ordered" );
+				ac[ 5 ] = "S5";
+				ac[ 2 ] = "S2";
+				ac.a = "A1";
+				var args = restTarget( argumentCollection = ac );
+				expect( args.rest ).toBe( [ "S2", "S5" ] );
+			});
+
+			// numeric value, not lexical string order: "2" sorts before "10"
+			it( title="14. ordered struct argumentCollection — rest is ordered numerically (2 before 10)", body=function() {
+				var restTarget = function( a, ...rest ) { return arguments; }
+				var ac = structNew( "ordered" );
+				ac[ 10 ] = "ten";
+				ac[ 2 ] = "two";
+				ac.a = "A1";
+				var args = restTarget( argumentCollection = ac );
+				expect( args.rest ).toBe( [ "two", "ten" ] );
+			});
+
+			// only canonical positive integers are positions: "0", leading-zero "01" and "1.5" are named leftovers
+			it( title="15. non-positional numeric keys stay named leftovers alongside rest", body=function() {
+				var restTarget = function( a, ...rest ) { return arguments; }
+				var ac = structNew( "ordered" );
+				ac.a = "A1";
+				ac[ "0" ] = "zero";
+				ac[ "01" ] = "ohone";
+				ac[ "1.5" ] = "onefive";
+				ac.x = "X";
+				ac[ 2 ] = "S2";
+				var args = restTarget( argumentCollection = ac );
+				expect( args.rest ).toBe( [ "S2" ] );
+				expect( structKeyList( args ) ).toBe( "a,rest,0,01,1.5,X" );
+			});
+
+			// a numeric key claiming the rest slot loses to the named spelling; the collection copy is dropped
+			it( title="16. named int spelling beats an argColl key at the same rest position", body=function() {
+				var restTarget = function( a, ...rest ) { return arguments; }
+				var k = "2";
+				var args = restTarget( "#k#"="N", argumentCollection={ 2="D" } );
+				expect( args.rest ).toBe( [ "N" ] );
+				expect( structKeyList( args ) ).toBe( "a,rest" );
+			});
+
+
 
 		});
 
