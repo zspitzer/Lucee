@@ -859,10 +859,12 @@ public final class VariableUtilImpl implements VariableUtil {
 
 	@Override
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args) throws PageException {
-		return callFunctionWithNamedValues(pc, coll, key, args, sniffAcIndex(args));
+		return callFunctionWithNamedValues(pc, coll, key, args, sniffArgCollIndex(args));
 	}
 
-	private static int sniffAcIndex(Object[] args) {
+	// first match wins. The compiler tag takes the last argumentCollection instead - duplicate-argColl calls'
+	// observable behaviour depends on this asymmetry (see Arguments testDoubleArgumentCollectionMatches).
+	private static int sniffArgCollIndex(Object[] args) {
 		for (int i = 0; i < args.length; i++) {
 			if (args[i] instanceof FunctionValue) {
 				if ("argumentCollection".equalsIgnoreCase(((FunctionValue) args[i]).getNameAsString())) return i;
@@ -883,7 +885,8 @@ public final class VariableUtilImpl implements VariableUtil {
 					return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
 				}
 			}
-			return ((Objects) coll).callWithNamedValues(pc, key, toFunctionValues(args, callShape));
+			Struct born = toFunctionValues(pc, args, callShape);
+			return ((Objects) coll).callWithNamedValues(pc, key, born);
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
@@ -891,12 +894,14 @@ public final class VariableUtilImpl implements VariableUtil {
 			return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
 		}
 		if (prop instanceof UDF) {
-			return ((UDF) prop).callWithNamedValues(pc, key, toFunctionValues(args, callShape), false);
+			Struct born = toFunctionValues(pc, args, callShape);
+			return ((UDF) prop).callWithNamedValues(pc, key, born, false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			return MemberUtil.callWithNamedValues(pc, coll, key, toFunctionValues(args, callShape), CFTypes.TYPE_STRING, "string");
+			Struct born = toFunctionValues(pc, args, callShape);
+			return MemberUtil.callWithNamedValues(pc, coll, key, born, CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {
@@ -906,8 +911,8 @@ public final class VariableUtilImpl implements VariableUtil {
 		throw new ExpressionException("No matching Method/Function [" + key + "] for call with named arguments found ");
 	}
 
-	private static Struct toFunctionValues(Object[] args, int callShape) throws ExpressionException {
-		return UDFUtil.toFunctionValues(args, callShape);
+	private static Struct toFunctionValues(PageContext pc, Object[] args, int callShape) throws ExpressionException {
+		return UDFUtil.toFunctionValues(pc, args, callShape);
 	}
 
 	@Override

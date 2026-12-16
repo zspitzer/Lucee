@@ -245,7 +245,7 @@ public class StructImpl extends StructSupport {
 		return backend.asMap();
 	}
 
-	protected boolean isConverted() {
+	public boolean isConverted() {
 		return backend.isConverted();
 	}
 
@@ -428,6 +428,11 @@ public class StructImpl extends StructSupport {
 		}
 		ensureCapacity( count );
 		return new Batch( this, null );
+	}
+
+	/** The raw KV holder backend when this struct is holder-backed, else {@code null}. */
+	KeyValueHolder kvHolder() {
+		return backend instanceof KeyValueHolder ? (KeyValueHolder) backend : null;
 	}
 
 	/**

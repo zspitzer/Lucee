@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -59,6 +60,7 @@ import lucee.runtime.type.scope.Argument;
 import lucee.runtime.type.scope.ArgumentIntKey;
 import lucee.runtime.type.scope.Local;
 import lucee.runtime.type.scope.LocalImpl;
+import lucee.runtime.type.scope.ScopeFactory;
 import lucee.runtime.type.scope.Undefined;
 import lucee.runtime.type.util.ComponentUtil;
 import lucee.runtime.type.util.UDFUtil;
@@ -69,14 +71,15 @@ import lucee.runtime.writer.BodyContentUtil;
  */
 public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, CacheObject {
 
-	// callShape encoding: bits 0-15 = acIndex, bit 16 = safe (no dup literal argument names)
-	// no argumentCollection — skip the flatten entirely
-	public static final int ARGCOLL_IDX_NONE = -1;
-	public static final int CALLSHAPE_AC_MASK = 0x7FFF;
-	public static final int CALLSHAPE_NONE = CALLSHAPE_AC_MASK;
+	// callShape encoding: bits 0-15 = argCollIndex, bit 16 = safe (no dup literal argument names)
+	public static final int CALLSHAPE_ARGCOLL_MASK = 0x7FFF;
+	public static final int CALLSHAPE_NONE = CALLSHAPE_ARGCOLL_MASK;
 	public static final int CALLSHAPE_SAFE = 1 << 16;
+	// bit 17 - the named-array lane: set at the callWithNamedValues entry when the compiler tag says named args, so fillArguments streams args[] instead of birthing a values struct
+	public static final int CALLSHAPE_NAMED = 1 << 17;
 	// argumentCollection present, position unknown — backwards compat, the caller has a struct but no callShape
-	public static final int ARGCOLL_IDX_UNKNOWN = CALLSHAPE_AC_MASK - 1;
+	public static final int ARGCOLL_IDX_UNKNOWN = CALLSHAPE_ARGCOLL_MASK - 1;
+	private static final Object NOT_FOUND = new Object();
 	private static final long serialVersionUID = -7288148349256615519L; // do not change
 
 	protected Component ownerComponent;
@@ -292,7 +295,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	private void resolveValues( PageContextImpl pc, FunctionArgument[] funcArgs, Struct values, Argument newArgs, int callShape ) throws PageException {
 		// argumentCollection
-		if ( ( callShape & CALLSHAPE_AC_MASK ) != CALLSHAPE_NONE ) UDFUtil.argumentCollection( values, funcArgs, restIndex );
+		UDFUtil.argumentCollection( values, funcArgs, restIndex );
 		Object value;
 		Collection.Key name;
 		boolean fns = pc.getFullNullSupport();
@@ -342,16 +345,346 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			newArgs.set(name, castTo(pc, funcArgs[i], value, i + 1));
 			return;
 		}
-		// collect the remaining positional arguments (argumentCollection with an array)
-		Array rest = new ArrayImpl();
-		int pos = i + 1;
-		Object v;
-		while ((v = values.remove(ArgumentIntKey.init(pos), _null)) != _null) {
-			rest.appendEL(v);
-			pos++;
+		// rest gathers every remaining surplus positional (canonical int key at/past the rest slot) by numeric
+		// position: a gap never strands a later key, and map iteration order never decides the array order
+		Key[] keys = values.keys();
+		int[] pos = new int[ keys.length ];
+		Key[] sorted = new Key[ keys.length ];
+		int count = 0;
+		for ( int k = 0; k < keys.length; k++ ) {
+			int n = intKey( keys[ k ] );
+			if ( n == 0 || n - 1 < i ) continue;
+			int at = count++;
+			while ( at > 0 && pos[ at - 1 ] > n ) {
+				pos[ at ] = pos[ at - 1 ];
+				sorted[ at ] = sorted[ at - 1 ];
+				at--;
+			}
+			pos[ at ] = n;
+			sorted[ at ] = keys[ k ];
 		}
-		newArgs.set(name, rest);
+		Array rest = new ArrayImpl();
+		for ( int k = 0; k < count; k++ ) {
+			Object v = values.remove( sorted[ k ], _null );
+			if ( v != _null ) rest.appendEL( v );
+		}
+		newArgs.set( name, rest );
 	}
+
+	// the canonical positive integer key, 1-based, or 0 for anything else ("0", "01", non-digits, >9 digits)
+	private static int intKey( Key k ) {
+		if ( k instanceof ArgumentIntKey ) return ( (ArgumentIntKey) k ).getIntKey();
+		String s = k.getString();
+		int len = s.length();
+		if ( len == 0 || len > 9 ) return 0;
+		char c0 = s.charAt( 0 );
+		if ( c0 < '0' || c0 > '9' || c0 == '0' ) return 0;
+		int n = 0;
+		for ( int i = 0; i < len; i++ ) {
+			char c = s.charAt( i );
+			if ( c < '0' || c > '9' ) return 0;
+			n = n * 10 + ( c - '0' );
+		}
+		return n;
+	}
+
+	// 1-based declared slot whose name equals key (KeyImpl.equals: case-folded, exact), else 0
+	private static int exactSlot( FunctionArgument[] funcArgs, Key key ) {
+		for ( int j = 0; j < funcArgs.length; j++ ) if ( funcArgs[ j ].getName().equals( key ) ) return j + 1;
+		return 0;
+	}
+
+	// does a name on the named side or in the dup claim this 1-based declared slot?
+	private static boolean nameClaimsSlot( FunctionArgument[] funcArgs, Object[] args, int argCollIdx, KeyValueHolder dup, Object[] pair, int slot ) {
+		Key name = funcArgs[ slot - 1 ].getName();
+		for ( int j = 0; j < args.length; j++ ) {
+			if ( j == argCollIdx ) continue;
+			Key k = ( (FunctionValueImpl) args[ j ] ).getNameAsKey();
+			if ( intKey( k ) == 0 && k.equals( name ) ) return true;
+		}
+		if ( dup != null ) {
+			for ( int i = 0; i < dup.size(); i++ ) {
+				dup.getAtPair( i, pair );
+				Key k = (Key) pair[ 0 ];
+				if ( k != null && intKey( k ) == 0 && k.equals( name ) ) return true;
+			}
+		}
+		return false;
+	}
+
+	// a later named arg carries the same canonical int spelling (only the last one strands on the safe path)
+	private static boolean laterIntSpelling( Object[] args, int argCollIdx, int j, int n ) {
+		for ( int k = j + 1; k < args.length; k++ ) {
+			if ( k == argCollIdx ) continue;
+			if ( intKey( ( (FunctionValueImpl) args[ k ] ).getNameAsKey() ) == n ) return true;
+		}
+		return false;
+	}
+
+	// does this drain key still need its own entry in arguments? the declared pass poured everything
+	// claimable, so the sink and the probe order answer: true strands it as a leftover (no match, past
+	// the count, or a name claims its slot); false drops it (own route, twin, or gathered).
+	// n is the caller's parsed int position, 0 for none.
+	private static boolean isLeftover( FunctionArgument[] funcArgs, Object[] args, int argCollIdx, KeyValueHolder dup, Object[] pair, Struct newArgs, Key key, int n ) {
+		if ( exactSlot( funcArgs, key ) > 0 ) return false;
+		if ( newArgs.containsKey( key ) ) return false;
+		if ( n == 0 ) return true;
+		if ( n > funcArgs.length ) return true;
+		return nameClaimsSlot( funcArgs, args, argCollIdx, dup, pair, n );
+	}
+
+	// probe order for one 0-based declared slot: named name > dup name > named int > dup int; NOT_FOUND on a miss
+	private static Object probeSlot( FunctionArgument[] funcArgs, Object[] args, int argCollIdx, KeyValueHolder dup, Object[] pair, int slot, int restIndex ) {
+		Key name = funcArgs[ slot ].getName();
+		boolean intOK = restIndex < 0 || slot < restIndex;
+		Object vName = NOT_FOUND;
+		Object vInt = NOT_FOUND;
+		for ( int j = 0; j < args.length; j++ ) {
+			if ( j == argCollIdx ) continue;
+			FunctionValueImpl fv = (FunctionValueImpl) args[ j ];
+			Key key = fv.getNameAsKey();
+			int n = intKey( key );
+			if ( n == 0 ) {
+				if ( key.equals( name ) ) vName = fv.getValue();
+			}
+			else if ( intOK && n == slot + 1 ) vInt = fv.getValue();
+		}
+		if ( vName != NOT_FOUND ) return vName;
+		if ( dup != null ) {
+			Object vDName = NOT_FOUND;
+			Object vDInt = NOT_FOUND;
+			for ( int i = 0; i < dup.size(); i++ ) {
+				dup.getAtPair( i, pair );
+				Key k = (Key) pair[ 0 ];
+				if ( k == null ) continue;
+				int n = intKey( k );
+				if ( n == 0 ) {
+					if ( k.equals( name ) ) vDName = pair[ 1 ];
+				}
+				else if ( intOK && n == slot + 1 ) vDInt = pair[ 1 ];
+			}
+			if ( vDName != NOT_FOUND ) return vDName;
+			if ( vInt != NOT_FOUND ) return vInt;
+			return vDInt;
+		}
+		return vInt;
+	}
+	/*
+	 * The named lane, declared-driven: funcArgs-major, per-slot probe (named name > dup name > named int >
+	 * dup int), pouring straight into newArgs - the sink is the only claim record. No bridge, leftover
+	 * mask or tombstones. The drain walks the named leftovers in call order, then the dup once in source
+	 * order; each key asks the sink whether it is already in there and re-applies the probe order to decide
+	 * its fate. Returns false before anything is written when the shape is not this lane's; the caller
+	 * falls back to the values lane, which owns the error.
+	 */
+	private boolean resolveDrain( PageContextImpl pc, FunctionArgument[] funcArgs, Object[] args, Argument newArgs, int callShape ) throws PageException {
+		int d = funcArgs.length;
+		int argCollIdx = callShape & CALLSHAPE_ARGCOLL_MASK;
+		boolean hasArgColl = argCollIdx != CALLSHAPE_NONE;
+		for ( int i = 0; i < args.length; i++ ) if ( !( args[ i ] instanceof FunctionValueImpl ) ) return false;
+		if ( hasArgColl ) {
+			if ( argCollIdx >= args.length ) return false;
+		}
+		boolean safe = ( callShape & CALLSHAPE_SAFE ) != 0;
+		ScopeFactory sf = pc.getScopeFactory();
+		StructImpl dupStruct = null;
+		KeyValueHolder dup = null;
+		Object[] pair = null;
+		if ( hasArgColl ) {
+			Object argCollVal = ( (FunctionValueImpl) args[ argCollIdx ] ).getValue();
+			argCollVal = Caster.unwrap( argCollVal, argCollVal );
+			dupStruct = sf.getDupInstance();
+			dup = dupStruct.kvHolder();
+			if ( !birthDup( argCollVal, dup ) ) {
+				dup.reset();
+				sf.recycleDup( dupStruct );
+				return false;
+			}
+			pair = new Object[ 2 ];
+		}
+		boolean fns = pc.getFullNullSupport();
+		Object _null = NullSupportHelper.NULL( fns );
+		int restIdx = restIndex;
+		Fill fill = null;
+		boolean done = false;
+		try {
+			fill = new Fill( newArgs, d + args.length + ( dup == null ? 0 : dup.size() ) );
+			for ( int slot = 0; slot < d; slot++ ) {
+				FunctionArgument arg = funcArgs[ slot ];
+				Object hit = probeSlot( funcArgs, args, argCollIdx, dup, pair, slot, restIdx );
+				Object value;
+				if ( slot == restIdx ) {
+					if ( hit != NOT_FOUND && hit != _null ) value = castTo( pc, arg, hit, slot + 1 );
+					else value = gatherRest( args, argCollIdx, dup, pair, slot );
+				}
+				else if ( hit != NOT_FOUND ) {
+					value = hit == null ? nullOrDefault( pc, arg, slot, _null ) : castToAndClone( pc, arg, hit, slot + 1, fns );
+				}
+				else {
+					Object dv = getDefaultValue( pc, slot, _null );
+					if ( dv == _null ) {
+						if ( arg.isRequired() ) throw requiredParameterException( arg, getFunctionName() );
+						value = Argument.NULL;
+					}
+					else value = dv == null ? null : castTo( pc, arg, dv, slot + 1 );
+				}
+				fill.put( arg.getName(), value );
+				fill.publishSlot();
+			}
+			for ( int j = 0; j < args.length; j++ ) {
+				if ( j == argCollIdx ) continue;
+				FunctionValueImpl fv = (FunctionValueImpl) args[ j ];
+				Key key = fv.getNameAsKey();
+				int n = intKey( key );
+				if ( safe && n > 0 && laterIntSpelling( args, argCollIdx, j, n ) ) continue;
+				Object value = fv.getValue();
+				if ( !safe ) {
+					boolean earlier = false;
+					int last = j;
+					for ( int b = 0; b < args.length; b++ ) {
+						if ( b == argCollIdx ) continue;
+						Key bk = ( (FunctionValueImpl) args[ b ] ).getNameAsKey();
+						if ( bk.equals( key ) ) {
+							if ( b < j ) {
+								earlier = true;
+								break;
+							}
+							last = b;
+						}
+					}
+					if ( earlier ) continue;
+					if ( last != j ) value = ( (FunctionValueImpl) args[ last ] ).getValue();
+				}
+				if ( n > 0 && restIdx >= 0 && n - 1 >= restIdx ) continue;
+				if ( isLeftover( funcArgs, args, argCollIdx, dup, pair, newArgs, key, n ) ) {
+					fill.put( key, value );
+					fill.publishSlot();
+				}
+			}
+			if ( dup != null ) {
+				for ( int i = 0; i < dup.size(); i++ ) {
+					dup.getAtPair( i, pair );
+					Key k = (Key) pair[ 0 ];
+					if ( k == null ) continue;
+					int n = intKey( k );
+					if ( n > 0 && restIdx >= 0 && n - 1 >= restIdx ) continue;
+					Object v = pair[ 1 ];
+					if ( isLeftover( funcArgs, args, argCollIdx, dup, pair, newArgs, k, n ) ) {
+						fill.put( k, v );
+						fill.publishSlot();
+					}
+				}
+			}
+			done = true;
+		}
+		finally {
+			if ( fill != null ) {
+				if ( done ) fill.commit();
+				else fill.discard();
+			}
+			if ( dup != null ) {
+				dup.reset();
+				sf.recycleDup( dupStruct );
+			}
+		}
+		return true;
+	}
+
+	// One owner of the argColl snapshot. A StructImpl whose backend is a live, unconverted holder is copied
+	// whole; anything else falls through to the Map/List shapes instead of bailing (a StructImpl is a Map).
+	private static boolean birthDup( Object argCollVal, KeyValueHolder dup ) {
+		if ( argCollVal instanceof StructImpl ) {
+			KeyValueHolder h = ( (StructImpl) argCollVal ).kvHolder();
+			if ( h != null && !h.isConverted() ) {
+				dup.fillFrom( h );
+				return true;
+			}
+		}
+		if ( argCollVal instanceof ArrayImpl ) {
+			Object[] vals = ( (ArrayImpl) argCollVal ).range( 0, Integer.MAX_VALUE );
+			for ( int i = 0; i < vals.length; i++ ) {
+				Object v = vals[ i ];
+				if ( v == ArrayImpl.TOMBSTONE || v == ArrayImpl.END ) continue;
+				dup.put( ArgumentIntKey.init( i + 1 ), v );
+			}
+			return true;
+		}
+		if ( argCollVal instanceof Map ) {
+			for ( Object e : ( (Map) argCollVal ).entrySet() ) {
+				Map.Entry entry = (Map.Entry) e;
+				Key key = Caster.toKey( entry.getKey(), null );
+				if ( key == null ) return false;
+				if ( !dup.containsKey( key ) ) dup.put( key, entry.getValue() );
+			}
+			return true;
+		}
+		if ( argCollVal instanceof java.util.List ) {
+			int index = 0;
+			for ( Object v : (java.util.List) argCollVal ) dup.put( ArgumentIntKey.init( ++index ), v );
+			return true;
+		}
+		return false;
+	}
+
+	// rest gathers every surplus positional (a canonical int key at/past the rest slot) from both sources,
+	// packed by numeric position: a gap in the keys (2,3,5) never strands the later key as a leftover, and
+	// insertion order never decides the output order. The named side wins a position the dup also carries.
+	private static ArrayImpl gatherRest( Object[] args, int argCollIdx, KeyValueHolder dup, Object[] pair, int restIndex ) {
+		int cap = args.length + ( dup == null ? 0 : dup.size() ) + 1;
+		int[] pos = new int[ cap ];
+		Object[] vals = new Object[ cap ];
+		int count = 0;
+		for ( int j = 0; j < args.length; j++ ) {
+			if ( j == argCollIdx ) continue;
+			FunctionValueImpl fv = (FunctionValueImpl) args[ j ];
+			int n = intKey( fv.getNameAsKey() );
+			if ( n == 0 || n - 1 < restIndex ) continue;
+			int at = -1;
+			for ( int k = 0; k < count; k++ ) if ( pos[ k ] == n ) {
+				at = k;
+				break;
+			}
+			if ( at < 0 ) {
+				pos[ count ] = n;
+				vals[ count++ ] = fv.getValue();
+			}
+			else vals[ at ] = fv.getValue();
+		}
+		if ( dup != null ) {
+			for ( int i = 0; i < dup.size(); i++ ) {
+				dup.getAtPair( i, pair );
+				Key k = (Key) pair[ 0 ];
+				if ( k == null ) continue;
+				int n = intKey( k );
+				if ( n == 0 || n - 1 < restIndex ) continue;
+				boolean present = false;
+				for ( int m = 0; m < count; m++ ) if ( pos[ m ] == n ) {
+					present = true;
+					break;
+				}
+				if ( !present ) {
+					pos[ count ] = n;
+					vals[ count++ ] = pair[ 1 ];
+				}
+			}
+		}
+		for ( int i = 1; i < count; i++ ) {
+			int p = pos[ i ];
+			Object v = vals[ i ];
+			int j = i - 1;
+			while ( j >= 0 && pos[ j ] > p ) {
+				pos[ j + 1 ] = pos[ j ];
+				vals[ j + 1 ] = vals[ j ];
+				j--;
+			}
+			pos[ j + 1 ] = p;
+			vals[ j + 1 ] = v;
+		}
+		ArrayImpl rest = new ArrayImpl();
+		for ( int i = 0; i < count; i++ ) rest.appendEL( vals[ i ] );
+		return rest;
+	}
+
 
 	private static ExpressionException requiredParameterException( FunctionArgument funcArg, String functionName ) {
 		return new ExpressionException("The parameter [" + funcArg.getName() + "] to function [" + functionName + "] is required but was not passed in.");
@@ -368,7 +701,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, Struct values, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, null, values, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, null, null, values, doIncludePath, null, ARGCOLL_IDX_NONE);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, null, values, doIncludePath, ARGCOLL_IDX_UNKNOWN) : _call(pc, null, null, values, doIncludePath, null, ARGCOLL_IDX_UNKNOWN);
 	}
 
 	@Override
@@ -385,18 +718,26 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	}
 
 	public Object callWithNamedValues(PageContext pc, Collection.Key calledName, Object[] args, int callShape, boolean doIncludePath) throws PageException {
-		Struct values = UDFUtil.toFunctionValues(args, callShape);
+		// named-array lane: (no argColl or a valid argCollIndex) - stream it, no values struct, rest callees
+		// included (resolveDrain gathers).
+		// Anything else (ARGCOLL_IDX_UNKNOWN included) keeps today's values birth.
+		int argCollIdx = callShape & CALLSHAPE_ARGCOLL_MASK;
+		if ( argCollIdx == CALLSHAPE_NONE || argCollIdx < args.length ) {
+			callShape |= CALLSHAPE_NAMED;
+			return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, callShape) : _call(pc, calledName, args, null, doIncludePath, null, callShape);
+		}
+		Struct values = UDFUtil.toFunctionValues( pc, args, callShape );
 		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, callShape) : _call(pc, calledName, null, values, doIncludePath, null, callShape);
 	}
 
 	@Override
 	public Object call(PageContext pc, Object[] args, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, args, null, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, null, args, null, doIncludePath, null, ARGCOLL_IDX_NONE);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, null, args, null, doIncludePath, CALLSHAPE_NONE) : _call(pc, null, args, null, doIncludePath, null, CALLSHAPE_NONE);
 	}
 
 	@Override
 	public Object call(PageContext pc, Collection.Key calledName, Object[] args, boolean doIncludePath) throws PageException {
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, ARGCOLL_IDX_NONE) : _call(pc, calledName, args, null, doIncludePath, null, ARGCOLL_IDX_NONE);
+		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, CALLSHAPE_NONE) : _call(pc, calledName, args, null, doIncludePath, null, CALLSHAPE_NONE);
 	}
 
 	private boolean hasCachedWithin(PageContext pc) {
@@ -413,7 +754,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	private Object _callCachedWithin(PageContext pc, Collection.Key calledName, Object[] args, Struct values, boolean doIncludePath, int callShape) throws PageException {
 		PageContextImpl pci = (PageContextImpl) pc;
 
-		int argCount = argumentCount( args, values );
+		int argCount = argumentCount( args, values, callShape );
 		Argument newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
 		// no try/finally: only writeCacheItem and _call recycle this scope, and they run on every non-throwing path.
 		// A throw before the first return strands it for the GC - a missed pool return, not a leak.
@@ -522,8 +863,16 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	 * counts {@code args.length}, a struct call counts {@code values.size()}, and either is an upper bound on the slots
 	 * written, which is what lets the cursor survive the fill.
 	 */
-	private int argumentCount( Object[] args, Struct values ) {
+	private int argumentCount( Object[] args, Struct values, int callShape ) {
 		int declared = getFunctionArguments().length;
+		// the named lane writes declared + named args + argColl dup survivors, so the count is that sum (argColl
+		// sized by capForArgColl, an upper bound); resolveDrain presizes its Fill to the same upper bound - over
+		// is waste, under is a resize, never an overflow
+		if ( args != null && ( callShape & CALLSHAPE_NAMED ) != 0 ) {
+			int argCollIdx = callShape & CALLSHAPE_ARGCOLL_MASK;
+			int acSize = argCollIdx != CALLSHAPE_NONE && argCollIdx < args.length && args[ argCollIdx ] instanceof FunctionValue ? UDFUtil.capForArgColl( (FunctionValue) args[ argCollIdx ], 0 ) : 0;
+			return declared + args.length + acSize;
+		}
 		if ( args != null ) return Math.max( declared, args.length );
 		return Math.max( declared, values == null ? 0 : values.size() );
 	}
@@ -536,7 +885,10 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	 */
 	private void fillArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount, int callShape) throws PageException {
 		if (args != null) {
-			if (canUseFastPath && values == null) {
+			if ( ( callShape & CALLSHAPE_NAMED ) != 0 ) {
+				if ( !resolveDrain( pci, funcArgs, args, newArgs, callShape ) ) defineArguments( pci, funcArgs, UDFUtil.toFunctionValues( pci, args, callShape ), newArgs, argCount, callShape );
+			}
+			else if (canUseFastPath && values == null) {
 				defineArgumentsFast(pci, funcArgs, args, newArgs, argCount);
 			}
 			else {
@@ -554,7 +906,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		FunctionArgument[] funcArgs = getFunctionArguments();
 		// one count for both the presize and the bulk fill: they must agree, or the fill resizes the holder it
 		// is filling and drops the cached Batch handle along with it
-		int argCount = argumentCount( args, values );
+		int argCount = argumentCount( args, values, callShape );
 		if ( !existingNewArgs ) newArgs = pci.getScopeFactory().getArgumentInstance( argCount );
 		newArgs.setFunctionArgumentNames(properties.getArgumentsSet());
 		LocalImpl newLocal = pci.getScopeFactory().getLocalInstance();
@@ -901,18 +1253,18 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		PageContextImpl pc = (PageContextImpl) ThreadLocalPageContext.get();
 		if (pc != null) {
 			Struct struct = arguments instanceof Struct ? (Struct) arguments : null;
-			int count = argumentCount( null, struct );
+			int count = argumentCount( null, struct, ARGCOLL_IDX_UNKNOWN );
 			Argument newArgs = pc.getScopeFactory().getArgumentInstance( count );
 			try {
 				if (arguments instanceof Struct) {
 					// the duplicate stays here, not in fillArguments: this struct is the caller's, and the fill reads by removing
-					fillArguments(pc, getFunctionArguments(), null, (Struct) Duplicator.duplicate(arguments, false), newArgs, count, ARGCOLL_IDX_NONE );
+					fillArguments(pc, getFunctionArguments(), null, (Struct) Duplicator.duplicate(arguments, false), newArgs, count, ARGCOLL_IDX_UNKNOWN );
 					return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 				}
 				if (Decision.isCastableToArray(arguments)) {
 					Object[] arr = Caster.toNativeArray(arguments, null);
 					if (arr != null) {
-						fillArguments(pc, getFunctionArguments(), arr, null, newArgs, argumentCount( arr, null ), ARGCOLL_IDX_NONE );
+						fillArguments(pc, getFunctionArguments(), arr, null, newArgs, argumentCount( arr, null, CALLSHAPE_NONE ), CALLSHAPE_NONE );
 						return CacheHandlerCollectionImpl.createId(this, null, newArgs);
 					}
 				}

@@ -29,6 +29,25 @@ import lucee.runtime.type.Collection.Key;
  */
 final class KeyValueHolder implements KVBackend {
 
+
+	/** Fill this (pooled, empty) holder from src, growing the arrays only when src outgrows them. */
+	void fillFrom( KeyValueHolder src ) {
+		Holder x = src.h;
+		int n = x.count;
+		if ( h.data.length < n * 2 ) {
+			h.data = new Object[ n * 2 ];
+			h.hashes = new long[ n ];
+		}
+		System.arraycopy( x.data, 0, h.data, 0, n * 2 );
+		System.arraycopy( x.hashes, 0, h.hashes, 0, n );
+		h.count = n;
+		h.sidecar = null;
+		h.epoch = 0;
+		type = src.type;
+		ordered = src.ordered;
+		floor = h.hashes.length;
+	}
+
 	static final Object NOT_FOUND = KVBackend.NOT_FOUND;
 	/**
 	 * The shared empty key array. An empty scan touches no slot, so {@code count} is the whole snapshot - an
@@ -88,9 +107,9 @@ final class KeyValueHolder implements KVBackend {
 	 */
 	static final int ARRAYCOPY_TAIL = 12;
 
-	private final int type;
+	private int type; // non-final: pooled dup holders take the source's type in fillFrom
 	// construction-time verdict: asMap() needs it after conversion, when only the map is left
-	private final boolean ordered;
+	private boolean ordered;
 	private volatile Holder h;
 	private volatile boolean synced;
 	// lazy writer lock, lifted from ArrayImpl.java:120-124. The thin CAS claims owner before the lock is
@@ -101,7 +120,7 @@ final class KeyValueHolder implements KVBackend {
 	private volatile boolean viaLock;
 	private volatile ReentrantLock lock;
 	// Growth floor: a presized holder doubles from its own capacity, a lazy one gets 8 slots on its first put.
-	private final int floor;
+	private int floor;
 
 	/**
 	 * The key count at which {@code commitBulk} builds an {@link Index}. Below it the scan is 3-5 ns over 1-2 cache
@@ -832,6 +851,7 @@ final class KeyValueHolder implements KVBackend {
 		h.sidecar = null;
 		h.data[ index * 2 + 1 ] = value;
 		}
+
 
 	/**
 	 * A holder built straight from a key/hash template: the allocation and the zeroing pass are never paid,

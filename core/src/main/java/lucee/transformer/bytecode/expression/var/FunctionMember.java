@@ -31,8 +31,8 @@ import java.util.HashSet;
 import java.util.Set;
 public abstract class FunctionMember implements NamedMember, Member, Func {
 
-	public static final int CALLSHAPE_AC_MASK = 0x7FFF;
-	public static final int CALLSHAPE_NONE = CALLSHAPE_AC_MASK;
+	public static final int CALLSHAPE_ARGCOLL_MASK = 0x7FFF;
+	public static final int CALLSHAPE_NONE = CALLSHAPE_ARGCOLL_MASK;
 	public static final int CALLSHAPE_SAFE = 1 << 16;
 	private Argument[] arguments = new Argument[0];
 	private boolean _hasNamedArgs;
@@ -139,13 +139,14 @@ public abstract class FunctionMember implements NamedMember, Member, Func {
 	}
 
 	/**
-	 * Returns the call shape: bits 0-15 = acIndex (0-based, 0x7FFF = none), bit 16 = safe.
+	 * Returns the call shape: bits 0-15 = argCollIdx (0-based, 0x7FFF = none), bit 16 = safe.
 	 * Safe means all literal named-arg argument names are distinct and no dynamic names exist.
 	 * The dup detection falls out of the same walk that finds argumentCollection.
 	 */
 	public int getCallShape() {
+		// first argumentCollection wins, matching the runtime sniff
 		if (!_hasNamedArgs) return CALLSHAPE_NONE;
-		int acIdx = -1;
+		int argCollIdx = -1;
 		boolean safe = true;
 		Set<String> seen = null;
 		for (int i = 0; i < arguments.length; i++) {
@@ -155,7 +156,7 @@ public abstract class FunctionMember implements NamedMember, Member, Func {
 				if (name instanceof LitString) {
 					String s = ((LitString) name).getString();
 					if ("argumentCollection".equalsIgnoreCase(s)) {
-						acIdx = i;
+						if (argCollIdx == -1) argCollIdx = i;
 					} else {
 						if (seen == null) seen = new HashSet<>();
 						if (!seen.add(s.toLowerCase())) safe = false;
@@ -165,6 +166,6 @@ public abstract class FunctionMember implements NamedMember, Member, Func {
 				}
 			}
 		}
-		return (acIdx & CALLSHAPE_AC_MASK) | (safe ? CALLSHAPE_SAFE : 0);
+		return (argCollIdx & CALLSHAPE_ARGCOLL_MASK) | (safe ? CALLSHAPE_SAFE : 0);
 	}
 }

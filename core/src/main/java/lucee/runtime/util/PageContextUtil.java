@@ -287,7 +287,8 @@ public final class PageContextUtil {
 	}
 
 	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args) throws PageException {
-		return Caster.toFunction(coll).callWithNamedValues(pc, UDFUtil.toFunctionValues(args), true);
+		Struct born = UDFUtil.toFunctionValues(pc, args, UDFImpl.CALLSHAPE_NONE);
+		return Caster.toFunction(coll).callWithNamedValues(pc, born, true);
 	}
 
 	// FUTURE add to loader
@@ -296,7 +297,8 @@ public final class PageContextUtil {
 		if (fn instanceof UDFImpl) {
 			return ((UDFImpl) fn).callWithNamedValues(pc, null, args, callShape, true);
 		}
-		return fn.callWithNamedValues(pc, UDFUtil.toFunctionValues(args, callShape), true);
+		Struct born = UDFUtil.toFunctionValues(pc, args, callShape);
+		return fn.callWithNamedValues(pc, born, true);
 	}
 
 	public static boolean hasDebugOptions(PageContext pc, int option) {

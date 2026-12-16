@@ -71,9 +71,9 @@ public class ArrayImpl extends ListAsArray {
 	private static final long serialVersionUID = -6187994169003839005L;
 	public static final int DEFAULT_CAP = 32;
 
-	private static final Object TOMBSTONE = new Object();
+	static final Object TOMBSTONE = new Object();
 	// read() result for a key outside the bounds
-	private static final Object END = new Object();
+	static final Object END = new Object();
 	private static final Object[] EMPTY = {};
 	// scan() result when it hit a tombstone
 	private static final int DIRTY = -2;
@@ -219,7 +219,7 @@ public class ArrayImpl extends ListAsArray {
 	// the live elements [ from, to ) as a new array, both 0-based and clamped to the current size. Bulk reads copy
 	// with plain loads and validate the epoch after, retrying a few times before copying under the writer lock, so
 	// steady middle deletes can't starve them
-	private Object[] range(int from, int to) {
+	Object[] range(int from, int to) {
 		for (int tries = 0; tries < BULK_TRIES; tries++) {
 			Holder x = h;
 			int e = x.epoch;
@@ -256,6 +256,7 @@ public class ArrayImpl extends ListAsArray {
 			unlock();
 		}
 	}
+
 
 	@Override
 	public Object[] toArray() {

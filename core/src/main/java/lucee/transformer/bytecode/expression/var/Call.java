@@ -31,7 +31,7 @@ public final class Call extends ExpressionBase implements Func {
 	// Object getFunction (PageContext,Object,Object[])
 	private final static Method GET_FUNCTION_KEY = new Method("getFunction", Types.OBJECT, new Type[] { Types.PAGE_CONTEXT, Types.OBJECT, Types.OBJECT_ARRAY });
 
-	// Object getFunctionWithNamedValues (PageContext,Object,Object[],int acIndex)
+	// Object getFunctionWithNamedValues (PageContext,Object,Object[],int argCollIdx)
 	private final static Method GET_FUNCTION_WITH_NAMED_ARGS_KEY = new Method("getFunctionWithNamedValues", Types.OBJECT,
 			new Type[] { Types.PAGE_CONTEXT, Types.OBJECT, Types.OBJECT_ARRAY, Types.INT_VALUE });
 
@@ -65,7 +65,8 @@ public final class Call extends ExpressionBase implements Func {
 	}
 
 	private int getCallShape() {
-		int acIdx = -1;
+		// first argumentCollection wins, matching the runtime sniff
+		int argCollIdx = -1;
 		boolean safe = true;
 		Set<String> seen = null;
 		for (int i = 0; i < args.size(); i++) {
@@ -75,7 +76,7 @@ public final class Call extends ExpressionBase implements Func {
 				if (name instanceof LitString) {
 					String s = ((LitString) name).getString();
 					if ("argumentCollection".equalsIgnoreCase(s)) {
-						acIdx = i;
+						if (argCollIdx == -1) argCollIdx = i;
 					} else {
 						if (seen == null) seen = new HashSet<>();
 						if (!seen.add(s.toLowerCase())) safe = false;
@@ -85,7 +86,7 @@ public final class Call extends ExpressionBase implements Func {
 				}
 			}
 		}
-		return (acIdx & FunctionMember.CALLSHAPE_AC_MASK) | (safe ? FunctionMember.CALLSHAPE_SAFE : 0);
+		return (argCollIdx & FunctionMember.CALLSHAPE_ARGCOLL_MASK) | (safe ? FunctionMember.CALLSHAPE_SAFE : 0);
 	}
 
 	private boolean namedArgs(BytecodeContext bc) throws TransformerException {

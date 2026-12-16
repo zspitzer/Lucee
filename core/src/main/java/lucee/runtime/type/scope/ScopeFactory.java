@@ -43,6 +43,27 @@ public final class ScopeFactory {
 	private int argPoolTop = -1;
 	private LocalImpl[] localPool;
 	private int localPoolTop = -1;
+	private lucee.runtime.type.StructImpl[] dupPool;
+	private int dupPoolTop = -1;
+
+	/**
+	 * @return a pooled holder-backed struct for the argColl dup snapshot; reset and empty.
+	 */
+	public lucee.runtime.type.StructImpl getDupInstance() {
+		if ( dupPoolTop < 0 ) return new lucee.runtime.type.StructImpl( lucee.runtime.type.StructImpl.TYPE_KV_LINKED, 0 );
+		return dupPool[ dupPoolTop-- ];
+	}
+
+	/**
+	 * @param dup recycle a dup struct whose holder has been reset
+	 */
+	public void recycleDup( lucee.runtime.type.StructImpl dup ) {
+		if ( dup == null || dupPoolTop + 1 >= MAX_SIZE ) return;
+		if ( dupPool == null ) dupPool = new lucee.runtime.type.StructImpl[ INITIAL_SIZE ];
+		else if ( dupPoolTop + 1 >= dupPool.length ) dupPool = Arrays.copyOf( dupPool, Math.min( dupPool.length * 2, MAX_SIZE ) );
+		dupPool[ ++dupPoolTop ] = dup;
+	}
+
 
 	/**
 	 * @return returns an Argument scope

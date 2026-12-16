@@ -227,10 +227,10 @@ public final class UDFUtil {
 		}
 	}
 
+
 	private static void flattenArgumentRest(Struct values, Argument argColl, FunctionArgument[] funcArgs, int restIndex) {
 		Iterator<Key> it = argColl.keyIterator();
 		Key k;
-		int surplus = restIndex + 1;
 		while (it.hasNext()) {
 			k = it.next();
 			// LDEV-6947: every positional key at or past the rest parameter
@@ -242,10 +242,8 @@ public final class UDFUtil {
 			if (k instanceof ArgumentIntKey) {
 				int idx = ((ArgumentIntKey) k).getIntKey() - 1;
 				if (idx >= restIndex) {
-					// renumber surplus to be contiguous from restIndex+1 so
-					// resolveRest's contiguous probe finds them
-					Collection.Key sk = ArgumentIntKey.init(surplus++);
-					if (!values.containsKey(sk)) values.setEL(sk, argColl.get(k, Argument.NULL));
+					// resolveRest gathers surplus by the key's own position - no renumbering needed
+					if (!values.containsKey(k)) values.setEL(k, argColl.get(k, Argument.NULL));
 					continue;
 				}
 				// non-surplus int key: route to its declared slot by position
@@ -503,19 +501,19 @@ public final class UDFUtil {
 		else dt.setComment(dt.getComment() + "\n" + comment);
 	}
 
-	public static int capForAC(FunctionValue ac, int fallback) {
-		if (ac instanceof FunctionValueImpl) {
-			Object acValue = ((FunctionValueImpl) ac).getValue();
-			if (acValue instanceof Argument) return Math.max(fallback, ((Argument) acValue).size());
-			return capForACSlow(acValue, fallback);
+	public static int capForArgColl(FunctionValue argColl, int fallback) {
+		if (argColl instanceof FunctionValueImpl) {
+			Object argCollValue = ((FunctionValueImpl) argColl).getValue();
+			if (argCollValue instanceof Argument) return Math.max(fallback, ((Argument) argCollValue).size());
+			return capForArgCollSlow(argCollValue, fallback);
 		}
 		return fallback;
 	}
 
-	private static int capForACSlow(Object acValue, int fallback) {
-		if (acValue instanceof Collection) return Math.max(fallback, ((Collection) acValue).size());
-		if (acValue instanceof Map) return Math.max(fallback, ((Map) acValue).size());
-		if (acValue instanceof java.util.List) return Math.max(fallback, ((java.util.List) acValue).size());
+	private static int capForArgCollSlow(Object argCollValue, int fallback) {
+		if (argCollValue instanceof Collection) return Math.max(fallback, ((Collection) argCollValue).size());
+		if (argCollValue instanceof Map) return Math.max(fallback, ((Map) argCollValue).size());
+		if (argCollValue instanceof java.util.List) return Math.max(fallback, ((java.util.List) argCollValue).size());
 		return fallback;
 	}
 
@@ -524,14 +522,18 @@ public final class UDFUtil {
 	 * safe bit, every literal name is distinct — blind batch fill. Otherwise setEL merge
 	 * (last-write-wins on dups).
 	 */
-	public static Struct toFunctionValues(Object[] args, int callShape) throws ExpressionException {
+	public static Struct toFunctionValues( PageContext pc, Object[] args, int callShape ) throws ExpressionException {
 		int cap = args.length;
-		int ac = callShape & UDFImpl.CALLSHAPE_AC_MASK;
-		if ( ac != UDFImpl.CALLSHAPE_NONE ) cap = capForAC( (FunctionValue) args[ac], cap );
+		int argCollIdx = callShape & UDFImpl.CALLSHAPE_ARGCOLL_MASK;
+		// bounds-guarded: ARGCOLL_IDX_UNKNOWN is non-NONE but indexes nothing - treat out-of-bounds as no argColl
+		if ( argCollIdx != UDFImpl.CALLSHAPE_NONE && argCollIdx < args.length ) cap = capForArgColl( (FunctionValue) args[argCollIdx], cap );
 		if ( ( callShape & UDFImpl.CALLSHAPE_SAFE ) != 0 ) return blindFill( args, cap );
 		return mergedFill( args, 0, args.length, cap );
 	}
 
+	public static Struct toFunctionValues( Object[] args, int callShape ) throws ExpressionException {
+		return toFunctionValues( null, args, callShape );
+	}
 	public static Struct toFunctionValues(Object[] args) throws ExpressionException {
 		return toFunctionValues( args, UDFImpl.CALLSHAPE_NONE );
 	}
@@ -539,8 +541,8 @@ public final class UDFUtil {
 	/**
 	 * Windowed setEL fold — the non-safe birth path and _CreateComponent's suffix-trim.
 	 */
-	public static Struct mergedFill(Object[] args, int offset, int len, int cap) throws ExpressionException {
-		StructImpl sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
+	public static Struct mergedFill( Object[] args, int offset, int len, int cap ) throws ExpressionException {
+		StructImpl sct = new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
 		for ( int i = offset; i < offset + len; i++ ) {
 			if ( args[i] instanceof FunctionValueImpl ) {
 				FunctionValueImpl value = (FunctionValueImpl) args[i];
@@ -554,8 +556,8 @@ public final class UDFUtil {
 	/**
 	 * Blind batch fill — the safe birth path. Every name is distinct by the compile-time tag.
 	 */
-	private static Struct blindFill(Object[] args, int cap) throws ExpressionException {
-		StructImpl sct = new StructImpl(StructImpl.TYPE_KV_LINKED, cap);
+	private static Struct blindFill( Object[] args, int cap ) throws ExpressionException {
+		StructImpl sct = new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
 		StructImpl.Batch batch = sct.batch( cap );
 		for ( int i = 0; i < args.length; i++ ) {
 			if ( args[i] instanceof FunctionValueImpl ) {
