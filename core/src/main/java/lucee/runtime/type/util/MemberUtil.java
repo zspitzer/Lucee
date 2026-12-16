@@ -262,6 +262,13 @@ public final class MemberUtil {
 		throw original;
 	}
 
+	public static Object callWithNamedValues(PageContext pc, Object coll, Collection.Key methodName, Object[] args, int callShape, short type, String strType) throws PageException {
+		Struct born = UDFUtil.toFunctionValues( pc, args, callShape );
+		Object rtn = callWithNamedValues(pc, coll, methodName, born, type, strType);
+		UDFUtil.recycleValues( pc, born );
+		return rtn;
+	}
+
 	// used in extension image
 	public static Object callWithNamedValues(PageContext pc, Object coll, Collection.Key methodName, Struct args, short type, String strType) throws PageException {
 		Map<Key, FunctionLibFunction> members = getMembers(pc, type);

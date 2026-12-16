@@ -287,8 +287,11 @@ public final class PageContextUtil {
 	}
 
 	public static Object getFunctionWithNamedValues(PageContext pc, Object coll, Object[] args) throws PageException {
+		// legacy shapeless entry: old bytecode has no callShape to pass, and the callee takes the Struct form
 		Struct born = UDFUtil.toFunctionValues(pc, args, UDFImpl.CALLSHAPE_NONE);
-		return Caster.toFunction(coll).callWithNamedValues(pc, born, true);
+		Object rtn = Caster.toFunction(coll).callWithNamedValues(pc, born, true);
+		UDFUtil.recycleValues(pc, born);
+		return rtn;
 	}
 
 	// FUTURE add to loader
@@ -297,8 +300,11 @@ public final class PageContextUtil {
 		if (fn instanceof UDFImpl) {
 			return ((UDFImpl) fn).callWithNamedValues(pc, null, args, callShape, true);
 		}
+		// non-UDFImpl callee: loader UDF interface takes the Struct form - the shaped lane above never reaches here
 		Struct born = UDFUtil.toFunctionValues(pc, args, callShape);
-		return fn.callWithNamedValues(pc, born, true);
+		Object rtn = fn.callWithNamedValues(pc, born, true);
+		UDFUtil.recycleValues(pc, born);
+		return rtn;
 	}
 
 	public static boolean hasDebugOptions(PageContext pc, int option) {

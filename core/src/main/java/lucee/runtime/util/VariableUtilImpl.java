@@ -857,6 +857,7 @@ public final class VariableUtilImpl implements VariableUtil {
 		return callFunctionWithNamedValues(pc, coll, KeyImpl.init(key), args);
 	}
 
+	// Unshaped entry - sniffs the callShape because the caller has none; see sniffArgCollIndex for the compat story.
 	@Override
 	public Object callFunctionWithNamedValues(PageContext pc, Object coll, Collection.Key key, Object[] args) throws PageException {
 		return callFunctionWithNamedValues(pc, coll, key, args, sniffArgCollIndex(args));
@@ -864,6 +865,9 @@ public final class VariableUtilImpl implements VariableUtil {
 
 	// first match wins. The compiler tag takes the last argumentCollection instead - duplicate-argColl calls'
 	// observable behaviour depends on this asymmetry (see Arguments testDoubleArgumentCollectionMatches).
+	// Compat seam, not laziness: pre-callShape bytecode and shapeless dynamic callers (invoke, trace,
+	// reflection) have no emitted tag to read. New compiled code pushes the shape via Call/FunctionMember
+	// .getCallShape() and takes the 5-arg overload. The asymmetry is pinned, not a bug - don't align one side.
 	private static int sniffArgCollIndex(Object[] args) {
 		for (int i = 0; i < args.length; i++) {
 			if (args[i] instanceof FunctionValue) {
@@ -885,23 +889,23 @@ public final class VariableUtilImpl implements VariableUtil {
 					return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
 				}
 			}
+		// loader Objects interface takes the Struct form - UDFImpl never reaches here
 			Struct born = toFunctionValues(pc, args, callShape);
-			return ((Objects) coll).callWithNamedValues(pc, key, born);
+			Object rtn = ((Objects) coll).callWithNamedValues(pc, key, born);
+			UDFUtil.recycleValues(pc, born);
+			return rtn;
 		}
 		// call UDF
 		Object prop = getLight(pc, coll, key, null);
-		if (prop instanceof UDFImpl) {
-			return ((UDFImpl) prop).callWithNamedValues(pc, key, args, callShape);
-		}
 		if (prop instanceof UDF) {
-			Struct born = toFunctionValues(pc, args, callShape);
-			return ((UDF) prop).callWithNamedValues(pc, key, born, false);
+			// raw args to the family helper: UDFImpl takes the shaped lane, extension UDFs fold at the loader wall
+			return UDFUtil.callWithNamedValues(pc, (UDF) prop, key, args, callShape, false);
 		}
 
 		// Strings
 		if (coll instanceof String) {
-			Struct born = toFunctionValues(pc, args, callShape);
-			return MemberUtil.callWithNamedValues(pc, coll, key, born, CFTypes.TYPE_STRING, "string");
+		// fold member-side: MemberUtil owns the string-member contract and takes args + shape
+		return MemberUtil.callWithNamedValues(pc, coll, key, args, callShape, CFTypes.TYPE_STRING, "string");
 		}
 		// null
 		if (coll == null) {

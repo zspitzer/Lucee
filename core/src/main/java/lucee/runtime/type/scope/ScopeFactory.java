@@ -23,6 +23,7 @@ import java.util.Arrays;
 import lucee.commons.io.SystemUtil;
 import lucee.runtime.PageContext;
 import lucee.runtime.op.Caster;
+import lucee.runtime.type.StructImpl;
 
 /**
  * creates Local and Argument scopes and recyle it.
@@ -43,25 +44,57 @@ public final class ScopeFactory {
 	private int argPoolTop = -1;
 	private LocalImpl[] localPool;
 	private int localPoolTop = -1;
-	private lucee.runtime.type.StructImpl[] dupPool;
-	private int dupPoolTop = -1;
+	private StructImpl[] holderPool;
+	private int holderPoolTop = -1;
+	private StructImpl[] valuesPool;
+	private int valuesPoolTop = -1;
 
 	/**
-	 * @return a pooled holder-backed struct for the argColl dup snapshot; reset and empty.
+	 * @return a pooled holder-backed struct, empty; capacityHint -1 to keep what it has
 	 */
-	public lucee.runtime.type.StructImpl getDupInstance() {
-		if ( dupPoolTop < 0 ) return new lucee.runtime.type.StructImpl( lucee.runtime.type.StructImpl.TYPE_KV_LINKED, 0 );
-		return dupPool[ dupPoolTop-- ];
+	public StructImpl acquireHolder( int capacityHint ) {
+		if ( capacityHint < 0 ) capacityHint = 0;
+		if ( holderPoolTop < 0 ) return new StructImpl( StructImpl.TYPE_KV_LINKED, capacityHint );
+		StructImpl holder = holderPool[ holderPoolTop-- ];
+		holder.ensureCapacity( capacityHint );
+		return holder;
 	}
 
 	/**
-	 * @param dup recycle a dup struct whose holder has been reset
+	 * @param holder recycle a holder-backed struct; dropped when full, like the scope stacks
 	 */
-	public void recycleDup( lucee.runtime.type.StructImpl dup ) {
-		if ( dup == null || dupPoolTop + 1 >= MAX_SIZE ) return;
-		if ( dupPool == null ) dupPool = new lucee.runtime.type.StructImpl[ INITIAL_SIZE ];
-		else if ( dupPoolTop + 1 >= dupPool.length ) dupPool = Arrays.copyOf( dupPool, Math.min( dupPool.length * 2, MAX_SIZE ) );
-		dupPool[ ++dupPoolTop ] = dup;
+	public void releaseHolder( StructImpl holder ) {
+		if ( holder == null || holderPoolTop + 1 >= MAX_SIZE ) return;
+		holder.clear();
+		if ( holderPool == null ) holderPool = new StructImpl[ INITIAL_SIZE ];
+		else if ( holderPoolTop + 1 >= holderPool.length ) holderPool = Arrays.copyOf( holderPool, Math.min( holderPool.length * 2, MAX_SIZE ) );
+		holderPool[ ++holderPoolTop ] = holder;
+	}
+
+	/**
+	 * @return a recycled values struct for UDFUtil.toFunctionValues births, cleared and presized.
+	 *         Steady state is single-deep: nested calls pop the next or allocate.
+	 */
+	public StructImpl getValuesInstance( int cap ) {
+		StructImpl sct;
+		if ( valuesPoolTop < 0 ) sct = new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
+		else {
+			sct = valuesPool[ valuesPoolTop-- ];
+			sct.clear();
+			sct.ensureCapacity( cap );
+		}
+		return sct;
+	}
+
+	/**
+	 * @param sct recycle a toFunctionValues-born struct; null and a full pool drop
+	 */
+	public void recycleValues( StructImpl sct ) {
+		// callers recycle only toFunctionValues births - foreign or double-recycled structs cannot reach here
+		if ( sct == null || valuesPoolTop + 1 >= MAX_SIZE ) return;
+		if ( valuesPool == null ) valuesPool = new StructImpl[ INITIAL_SIZE ];
+		else if ( valuesPoolTop + 1 >= valuesPool.length ) valuesPool = Arrays.copyOf( valuesPool, Math.min( valuesPool.length * 2, MAX_SIZE ) );
+		valuesPool[ ++valuesPoolTop ] = sct;
 	}
 
 

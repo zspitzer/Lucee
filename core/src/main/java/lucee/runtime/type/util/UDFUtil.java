@@ -20,8 +20,10 @@ package lucee.runtime.type.util;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import lucee.runtime.PageContextImpl;
 import lucee.runtime.type.FunctionValue;
 import lucee.runtime.type.FunctionValueImpl;
 import lucee.runtime.type.StructImpl;
@@ -189,8 +191,8 @@ public final class UDFUtil {
 			flattenMap(values, (Map) value);
 			return;
 		}
-		if (value instanceof java.util.List) {
-			flattenList(values, (java.util.List) value);
+		if (value instanceof List) {
+			flattenList(values, (List) value);
 			return;
 		}
 		values.setEL(KeyConstants._argumentCollection, value);
@@ -288,7 +290,7 @@ public final class UDFUtil {
 		}
 	}
 
-	private static void flattenList(Struct values, java.util.List list) {
+	private static void flattenList(Struct values, List list) {
 		Iterator it = list.iterator();
 		Object v;
 		int index = 0;
@@ -513,9 +515,22 @@ public final class UDFUtil {
 	private static int capForArgCollSlow(Object argCollValue, int fallback) {
 		if (argCollValue instanceof Collection) return Math.max(fallback, ((Collection) argCollValue).size());
 		if (argCollValue instanceof Map) return Math.max(fallback, ((Map) argCollValue).size());
-		if (argCollValue instanceof java.util.List) return Math.max(fallback, ((java.util.List) argCollValue).size());
+		if (argCollValue instanceof List) return Math.max(fallback, ((List) argCollValue).size());
 		return fallback;
 	}
+
+	/**
+	 * Named-call entry for the UDF family: UDFImpl takes the shaped lane (raw args + callShape, no
+	 * values struct); anything else folds at the loader wall, where the interface only accepts a Struct.
+	 */
+	public static Object callWithNamedValues(PageContext pc, UDF fn, Collection.Key key, Object[] args, int callShape, boolean doIncludePath) throws PageException {
+		if (fn instanceof UDFImpl) return ((UDFImpl) fn).callWithNamedValues(pc, key, args, callShape, doIncludePath);
+		Struct born = toFunctionValues( pc, args, callShape );
+		Object rtn = fn.callWithNamedValues( pc, key, born, doIncludePath );
+		recycleValues( pc, born );
+		return rtn;
+	}
+
 
 	/**
 	 * Fold the caller's FunctionValueImpl[] into a values struct. When the call shape carries the
@@ -527,8 +542,8 @@ public final class UDFUtil {
 		int argCollIdx = callShape & UDFImpl.CALLSHAPE_ARGCOLL_MASK;
 		// bounds-guarded: ARGCOLL_IDX_UNKNOWN is non-NONE but indexes nothing - treat out-of-bounds as no argColl
 		if ( argCollIdx != UDFImpl.CALLSHAPE_NONE && argCollIdx < args.length ) cap = capForArgColl( (FunctionValue) args[argCollIdx], cap );
-		if ( ( callShape & UDFImpl.CALLSHAPE_SAFE ) != 0 ) return blindFill( args, cap );
-		return mergedFill( args, 0, args.length, cap );
+		if ( ( callShape & UDFImpl.CALLSHAPE_SAFE ) != 0 ) return blindFill( pc, args, cap );
+		return mergedFill( pc, args, 0, args.length, cap );
 	}
 
 	public static Struct toFunctionValues( Object[] args, int callShape ) throws ExpressionException {
@@ -538,11 +553,26 @@ public final class UDFUtil {
 		return toFunctionValues( args, UDFImpl.CALLSHAPE_NONE );
 	}
 
+	// pooled birth via the PC's ScopeFactory; null PC (legacy paths) allocates fresh
+	private static StructImpl newValuesStruct( PageContext pc, int cap ) {
+		if ( pc != null ) return ( (PageContextImpl) pc ).getScopeFactory().getValuesInstance( cap );
+		return new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
+	}
+
+	/** Return a toFunctionValues-born struct to the PC pool. Contract: callers recycle only toFunctionValues births - the pool drops null and a full pool. */
+	public static void recycleValues( PageContext pc, Struct values ) {
+		if ( pc != null && values instanceof StructImpl ) ( (PageContextImpl) pc ).getScopeFactory().recycleValues( (StructImpl) values );
+	}
+
 	/**
 	 * Windowed setEL fold — the non-safe birth path and _CreateComponent's suffix-trim.
 	 */
 	public static Struct mergedFill( Object[] args, int offset, int len, int cap ) throws ExpressionException {
-		StructImpl sct = new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
+		return mergedFill( null, args, offset, len, cap );
+	}
+
+	private static Struct mergedFill( PageContext pc, Object[] args, int offset, int len, int cap ) throws ExpressionException {
+		StructImpl sct = newValuesStruct( pc, cap );
 		for ( int i = offset; i < offset + len; i++ ) {
 			if ( args[i] instanceof FunctionValueImpl ) {
 				FunctionValueImpl value = (FunctionValueImpl) args[i];
@@ -556,8 +586,8 @@ public final class UDFUtil {
 	/**
 	 * Blind batch fill — the safe birth path. Every name is distinct by the compile-time tag.
 	 */
-	private static Struct blindFill( Object[] args, int cap ) throws ExpressionException {
-		StructImpl sct = new StructImpl( StructImpl.TYPE_KV_LINKED, cap );
+	private static Struct blindFill( PageContext pc, Object[] args, int cap ) throws ExpressionException {
+		StructImpl sct = newValuesStruct( pc, cap );
 		StructImpl.Batch batch = sct.batch( cap );
 		for ( int i = 0; i < args.length; i++ ) {
 			if ( args[i] instanceof FunctionValueImpl ) {

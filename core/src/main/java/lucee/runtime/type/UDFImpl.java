@@ -412,15 +412,6 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		return false;
 	}
 
-	// a later named arg carries the same canonical int spelling (only the last one strands on the safe path)
-	private static boolean laterIntSpelling( Object[] args, int argCollIdx, int j, int n ) {
-		for ( int k = j + 1; k < args.length; k++ ) {
-			if ( k == argCollIdx ) continue;
-			if ( intKey( ( (FunctionValueImpl) args[ k ] ).getNameAsKey() ) == n ) return true;
-		}
-		return false;
-	}
-
 	// does this drain key still need its own entry in arguments? the declared pass poured everything
 	// claimable, so the sink and the probe order answer: true strands it as a leftover (no match, past
 	// the count, or a name claims its slot); false drops it (own route, twin, or gathered).
@@ -485,7 +476,6 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		if ( hasArgColl ) {
 			if ( argCollIdx >= args.length ) return false;
 		}
-		boolean safe = ( callShape & CALLSHAPE_SAFE ) != 0;
 		ScopeFactory sf = pc.getScopeFactory();
 		StructImpl dupStruct = null;
 		KeyValueHolder dup = null;
@@ -493,11 +483,10 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		if ( hasArgColl ) {
 			Object argCollVal = ( (FunctionValueImpl) args[ argCollIdx ] ).getValue();
 			argCollVal = Caster.unwrap( argCollVal, argCollVal );
-			dupStruct = sf.getDupInstance();
+			dupStruct = sf.acquireHolder( -1 );
 			dup = dupStruct.kvHolder();
 			if ( !birthDup( argCollVal, dup ) ) {
-				dup.reset();
-				sf.recycleDup( dupStruct );
+				sf.releaseHolder( dupStruct );
 				return false;
 			}
 			pair = new Object[ 2 ];
@@ -536,25 +525,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 				FunctionValueImpl fv = (FunctionValueImpl) args[ j ];
 				Key key = fv.getNameAsKey();
 				int n = intKey( key );
-				if ( safe && n > 0 && laterIntSpelling( args, argCollIdx, j, n ) ) continue;
 				Object value = fv.getValue();
-				if ( !safe ) {
-					boolean earlier = false;
-					int last = j;
-					for ( int b = 0; b < args.length; b++ ) {
-						if ( b == argCollIdx ) continue;
-						Key bk = ( (FunctionValueImpl) args[ b ] ).getNameAsKey();
-						if ( bk.equals( key ) ) {
-							if ( b < j ) {
-								earlier = true;
-								break;
-							}
-							last = b;
-						}
-					}
-					if ( earlier ) continue;
-					if ( last != j ) value = ( (FunctionValueImpl) args[ last ] ).getValue();
-				}
 				if ( n > 0 && restIdx >= 0 && n - 1 >= restIdx ) continue;
 				if ( isLeftover( funcArgs, args, argCollIdx, dup, pair, newArgs, key, n ) ) {
 					fill.put( key, value );
@@ -583,8 +554,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 				else fill.discard();
 			}
 			if ( dup != null ) {
-				dup.reset();
-				sf.recycleDup( dupStruct );
+				sf.releaseHolder( dupStruct );
 			}
 		}
 		return true;
@@ -721,13 +691,18 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 		// named-array lane: (no argColl or a valid argCollIndex) - stream it, no values struct, rest callees
 		// included (resolveDrain gathers).
 		// Anything else (ARGCOLL_IDX_UNKNOWN included) keeps today's values birth.
+		// callShape -1 ("no compile-time shape" - dynamic/reflective; the legacy no-argColl sentinel from
+		// the pre-callShape acIndex design) lands in the values birth with every bit set, so the SAFE bit is
+		// unproven on that route - the argCollIdx guard decides the lane, not the tag.
 		int argCollIdx = callShape & CALLSHAPE_ARGCOLL_MASK;
 		if ( argCollIdx == CALLSHAPE_NONE || argCollIdx < args.length ) {
 			callShape |= CALLSHAPE_NAMED;
 			return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, args, null, doIncludePath, callShape) : _call(pc, calledName, args, null, doIncludePath, null, callShape);
 		}
 		Struct values = UDFUtil.toFunctionValues( pc, args, callShape );
-		return hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, callShape) : _call(pc, calledName, null, values, doIncludePath, null, callShape);
+		Object rtn = hasCachedWithin(pc) ? _callCachedWithin(pc, calledName, null, values, doIncludePath, callShape) : _call(pc, calledName, null, values, doIncludePath, null, callShape);
+		UDFUtil.recycleValues( pc, values );
+		return rtn;
 	}
 
 	@Override
@@ -874,6 +849,7 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 			return declared + args.length + acSize;
 		}
 		if ( args != null ) return Math.max( declared, args.length );
+		// not a strict upper bound: unfilled declared args + leftover struct keys append past this and resize the holder
 		return Math.max( declared, values == null ? 0 : values.size() );
 	}
 	/**
@@ -885,8 +861,17 @@ public class UDFImpl extends MemberSupport implements UDFPlus, Externalizable, C
 	 */
 	private void fillArguments(PageContextImpl pci, FunctionArgument[] funcArgs, Object[] args, Struct values, Argument newArgs, int argCount, int callShape) throws PageException {
 		if (args != null) {
-			if ( ( callShape & CALLSHAPE_NAMED ) != 0 ) {
-				if ( !resolveDrain( pci, funcArgs, args, newArgs, callShape ) ) defineArguments( pci, funcArgs, UDFUtil.toFunctionValues( pci, args, callShape ), newArgs, argCount, callShape );
+			if ( ( callShape & CALLSHAPE_NAMED ) != 0 && ( callShape & CALLSHAPE_SAFE ) != 0 ) {
+				if ( !resolveDrain( pci, funcArgs, args, newArgs, callShape ) ) {
+					Struct born = UDFUtil.toFunctionValues( pci, args, callShape );
+					defineArguments( pci, funcArgs, born, newArgs, argCount, callShape );
+					UDFUtil.recycleValues( pci, born );
+				}
+			}
+			else if ( ( callShape & CALLSHAPE_NAMED ) != 0 ) {
+				Struct born = UDFUtil.toFunctionValues( pci, args, callShape );
+				defineArguments( pci, funcArgs, born, newArgs, argCount, callShape );
+				UDFUtil.recycleValues( pci, born );
 			}
 			else if (canUseFastPath && values == null) {
 				defineArgumentsFast(pci, funcArgs, args, newArgs, argCount);
