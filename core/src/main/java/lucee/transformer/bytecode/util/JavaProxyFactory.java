@@ -275,10 +275,18 @@ public final class JavaProxyFactory {
 		if (extendz != Object.class) {
 			if (extendz.isInterface()) throw new IOException("definition [" + extendz.getName() + "] is an interface and cannot be a superclass");
 			try {
-				extendz.getConstructor();
+				java.lang.reflect.Constructor<?> ctor;
+				try {
+					ctor = extendz.getConstructor();
+				}
+				catch (NoSuchMethodException e) {
+					// the generated proxy is a subclass, so a protected no-arg super() is legal bytecode
+					ctor = extendz.getDeclaredConstructor();
+					if (!Modifier.isPublic(ctor.getModifiers()) && !Modifier.isProtected(ctor.getModifiers())) throw e;
+				}
 			}
 			catch (NoSuchMethodException e) {
-				throw new IOException("definition [" + extendz.getName() + "] has no public no-arg constructor");
+				throw new IOException("definition [" + extendz.getName() + "] has no public or protected no-arg constructor");
 			}
 		}
 
@@ -460,11 +468,13 @@ public final class JavaProxyFactory {
 				// create methods
 				Set<Class> cDone = new HashSet<Class>();
 				Map<String, Class> mDone = new HashMap<String, Class>();
+				// cfml-first: bridge the CFC's own members before the interface delegates, so a
+				// CFC function named after a Component method (getName etc.) wins — the direct
+				// path's own mDone dedup then skips what is already bridged
+				createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
 				for (int i = 0; i < interfaces.length; i++) {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
-				// if (!hasTemplates) {
-				createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
 				// }
 				cw.visitEnd();
 
@@ -594,6 +604,17 @@ public final class JavaProxyFactory {
 		}
 		return false;
 	}
+	private static java.lang.reflect.Method findBaseOverride(Component cfc, String name, int arity) {
+		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
+		if (base == null) return null;
+		for (java.lang.reflect.Method m: base.getMethods()) {
+			if (Modifier.isStatic(m.getModifiers())) continue;
+			if (m.getName().equals(name) && m.getParameterTypes().length == arity) return m;
+		}
+		return null;
+	}
+
+
 
 
 	private static void _createMethodCfcDelegate(ClassWriter cw, SimpleMethod src, String className) throws IOException {
@@ -650,6 +671,13 @@ public final class JavaProxyFactory {
 				String nm = m.getName();
 				// java.lang.Object members: the proxy inherits natural behaviour from its java base
 				if ("toString".equals(nm) || "hashCode".equals(nm) || "equals".equals(nm) || "getClass".equals(nm) || "clone".equals(nm) || "finalize".equals(nm) || "notify".equals(nm) || "notifyAll".equals(nm) || "wait".equals(nm)) continue;
+				// cfml-first: a concrete base method the CFC explicitly defines is bridged with the base's
+				// exact signature — a delegate typed from the loose CFML function could never override it
+				java.lang.reflect.Method baseOverride = findBaseOverride(cfc, nm, m.getParameterClasses().length);
+				if (baseOverride != null) {
+					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
+					continue;
+				}
 				if (providesJavaSuper(cfc, nm, m.getParameterClasses())) continue;
 				_createMethod(cw, mDone, m, className, TYPE_CFC);
 			}

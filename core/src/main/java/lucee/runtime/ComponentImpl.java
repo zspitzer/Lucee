@@ -492,23 +492,37 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		return trgMap;
 	}
 
-	private Class<?> loadJavaSuperClass(String fqn) throws PageException {
+	private Class<?> loadJavaSuperClass(PageContext pc, String fqn) throws PageException {
 		Class<?> cls;
 		try {
-			cls = ClassUtil.loadClass(fqn);
+			// the component is not the active component yet while it initializes, so the
+			// RPC classloader must be built from this component's settings explicitly
+			JavaSettings js = getJavaSettings(pc);
+			cls = ClassUtil.loadClass(((ConfigPro) pc.getConfig()).getRPCClassLoader(false, js), fqn);
 		}
 		catch (ClassException e) {
 			throw new ApplicationException("component extends=[" + properties.extend + "]: " + e.getMessage());
+		}
+		catch (IOException e) {
+			throw new ApplicationException("component extends=[" + properties.extend + "]: javasettings could not be applied: " + e.getMessage());
 		}
 		if (cls.isInterface())
 			throw new ApplicationException("component extends=[" + properties.extend + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
 		// abstract bases are fine: the generated wrapper implements the abstract methods
 		// through the CFML UDF delegates getSimpleMethods produces for the CFC's own members
 		try {
-			cls.getConstructor();
+			java.lang.reflect.Constructor<?> ctor;
+			try {
+				ctor = cls.getConstructor();
+			}
+			catch (NoSuchMethodException e) {
+				// the generated proxy is a subclass, so a protected no-arg super() is legal bytecode
+				ctor = cls.getDeclaredConstructor();
+				if (!java.lang.reflect.Modifier.isPublic(ctor.getModifiers()) && !java.lang.reflect.Modifier.isProtected(ctor.getModifiers())) throw e;
+			}
 		}
 		catch (NoSuchMethodException e) {
-			throw new ApplicationException("component extends=[" + properties.extend + "]: a public no-arg constructor is required");
+			throw new ApplicationException("component extends=[" + properties.extend + "]: a public or protected no-arg constructor is required");
 		}
 		return cls;
 	}
@@ -533,7 +547,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (!StringUtil.isEmpty(properties.extend)) {
 			String extend = properties.extend.trim();
 			if (extend.startsWith("java:")) {
-				javaSuperClass = loadJavaSuperClass(extend.substring(5).trim());
+				javaSuperClass = loadJavaSuperClass(pageContext, extend.substring(5).trim());
 			}
 			else {
 				base = ComponentLoader.searchComponent(pageContext, componentPage.getPageSource(), properties.extend, Boolean.TRUE, null, true, executeConstr);
