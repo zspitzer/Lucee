@@ -58,6 +58,7 @@ import lucee.runtime.PageContextImpl;
 import lucee.runtime.config.ConfigWeb;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.java.JavaProxy;
+import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.op.Caster;
 import lucee.runtime.op.JavaProxyUtilImpl;
 import lucee.runtime.osgi.OSGi;
@@ -89,6 +90,17 @@ public final class JavaProxyFactory {
 	private static final Type CFML_ENGINE = Type.getType(CFMLEngine.class);
 	private static final Type JAVA_PROXY_UTIL = Type.getType(JavaProxyUtil.class);
 	private static final Type JAVA_PROXY_UTIL_IMPL = Type.getType(JavaProxyUtilImpl.class);
+
+	private static final Type JAVA_SUPER_UTIL = Type.getType(JavaSuperUtil.class);
+	private static final org.objectweb.asm.commons.Method JAVA_SUPER_UTIL_CALL = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
+			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Type.getType(int.class) });
+	private static final org.objectweb.asm.commons.Method JAVA_SUPER_UTIL_CALL_STR = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
+			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.STRING, Types.OBJECT_ARRAY });
+	private static final org.objectweb.asm.commons.Method JAVA_SUPER_UTIL_CALL_KEY = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
+			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.COLLECTION_KEY, Types.OBJECT_ARRAY });
+
+
+
 
 	private static final org.objectweb.asm.commons.Method CALL_CFC = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
 			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.STRING, Types.OBJECT_ARRAY });
@@ -260,6 +272,16 @@ public final class JavaProxyFactory {
 		boolean hasTemplates = false;
 		if (extendz == null) extendz = Object.class;
 		else hasTemplates = true;
+		if (extendz != Object.class) {
+			if (extendz.isInterface()) throw new IOException("definition [" + extendz.getName() + "] is an interface and cannot be a superclass");
+			try {
+				extendz.getConstructor();
+			}
+			catch (NoSuchMethodException e) {
+				throw new IOException("definition [" + extendz.getName() + "] has no public no-arg constructor");
+			}
+		}
+
 
 		if (interfaces == null) {
 			interfaces = new Class[0];
@@ -324,7 +346,7 @@ public final class JavaProxyFactory {
 					adapter.visitLabel(begin);
 
 					adapter.loadThis();
-					adapter.invokeConstructor(Types.OBJECT, SUPER_CONSTRUCTOR);
+					adapter.invokeConstructor(typeExtends, SUPER_CONSTRUCTOR);
 
 					// PageContextUtil.createPageContext();
 					adapter.invokeStatic(Types.PAGE_CONTEXT_UTIL, CREATE_PAGECONTEXT);
@@ -388,7 +410,7 @@ public final class JavaProxyFactory {
 					Label begin = new Label();
 					adapter.visitLabel(begin);
 					adapter.loadThis();
-					adapter.invokeConstructor(Types.OBJECT, SUPER_CONSTRUCTOR);
+					adapter.invokeConstructor(typeExtends, SUPER_CONSTRUCTOR);
 
 					adapter.visitVarInsn(Opcodes.ALOAD, 0);
 					adapter.visitVarInsn(Opcodes.ALOAD, 1);
@@ -502,6 +524,98 @@ public final class JavaProxyFactory {
 		return null;
 	}
 
+	private static void _createMethodDirect(ClassWriter cw, Map<String, Class> mDone, SimpleMethod src, String className) throws IOException {
+		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
+		final Class<?> classRtn = src.getReturnClass(Object.class);
+
+		String str = src.getName() + "(" + Reflector.getDspMethods(classArgs) + ")";
+		if (mDone.get(str) != null) return;
+		mDone.put(str, classRtn);
+
+		Type[] typeArgs = ASMUtil.toTypes(classArgs);
+		Type typeRtn = Type.getType(classRtn);
+
+		org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(src.getName(), typeRtn, typeArgs);
+		GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
+		adapter.loadThis();
+		adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
+		for (int a = 0; a < typeArgs.length; a++) adapter.loadArg(a);
+		adapter.invokeInterface(Type.getType(Component.class), method);
+		adapter.returnValue();
+		adapter.endMethod();
+	}
+
+	private static void _createMethodJavaSuper(ClassWriter cw, Map<String, Class> mDone, SimpleMethod src, String className, int variant) throws IOException {
+		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
+		final Class<?> classRtn = src.getReturnClass(Object.class);
+
+		String str = src.getName() + "(" + Reflector.getDspMethods(classArgs) + ")";
+		if (mDone.get(str) != null) return;
+		mDone.put(str, classRtn);
+
+		Type[] typeArgs = ASMUtil.toTypes(classArgs);
+		Type typeRtn = Type.getType(classRtn);
+
+		org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(src.getName(), typeRtn, typeArgs);
+		GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
+		// JavaSuperUtil.call(pc, this.cfc, this, name, args, access)
+		if (variant > 0) {
+			// JavaSuperUtil.call(pc, this.cfc, this, name, args)
+			adapter.loadArg(0);
+			adapter.visitVarInsn(Opcodes.ALOAD, 0);
+			adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
+			adapter.loadThis();
+			adapter.loadArg(1);
+			adapter.loadArg(2);
+			adapter.invokeStatic(JAVA_SUPER_UTIL, variant == 1 ? JAVA_SUPER_UTIL_CALL_STR : JAVA_SUPER_UTIL_CALL_KEY);
+		}
+		else {
+			// JavaSuperUtil.call(pc, this.cfc, this, name, args, access)
+			adapter.loadArg(0);
+			adapter.visitVarInsn(Opcodes.ALOAD, 0);
+			adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
+			adapter.loadThis();
+			adapter.loadArg(2);
+			adapter.loadArg(3);
+			adapter.loadArg(1);
+			adapter.invokeStatic(JAVA_SUPER_UTIL, JAVA_SUPER_UTIL_CALL);
+		}
+		adapter.returnValue();
+		adapter.endMethod();
+	}
+
+
+	private static boolean providesJavaSuper(Component cfc, String name, Class<?>[] pts) {
+		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
+		if (base == null) return false;
+		for (java.lang.reflect.Method m: base.getMethods()) {
+			if (!m.getName().equals(name) || !Arrays.equals(m.getParameterTypes(), pts) || Modifier.isAbstract(m.getModifiers())) continue;
+			return true;
+		}
+		return false;
+	}
+
+
+	private static void _createMethodCfcDelegate(ClassWriter cw, SimpleMethod src, String className) throws IOException {
+		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
+		final Class<?> classRtn = src.getReturnClass(Object.class);
+		Type[] typeArgs = ASMUtil.toTypes(classArgs);
+		Type typeRtn = Type.getType(classRtn);
+		org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(src.getName(), typeRtn, typeArgs);
+		GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
+		Type componentImpl = Type.getType(ComponentImpl.class);
+		// ((ComponentImpl) this.cfc).name(args...) -- reproduce the component's own member behaviour
+		adapter.loadThis();
+		adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
+		adapter.checkCast(componentImpl);
+		for (int y = 0; y < typeArgs.length; y++) adapter.loadArg(y);
+		adapter.invokeVirtual(componentImpl, method);
+		if (classRtn.isPrimitive()) adapter.unbox(typeRtn);
+		adapter.returnValue();
+		adapter.endMethod();
+	}
+
+
 	private static void _createProxy(ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, UDF udf, Class clazz, String className) throws IOException {
 		if (cDone.contains(clazz)) return;
 
@@ -524,7 +638,7 @@ public final class JavaProxyFactory {
 		}
 	}
 
-	private static void createProxyFromComponentInterface(ClassLoader cl, ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, Component cfc, String className) {
+	private static void createProxyFromComponentInterface(ClassLoader cl, ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, Component cfc, String className) throws IOException {
 		if (cDone.contains(cfc.getClass())) return;
 		cDone.add(cfc.getClass());
 
@@ -533,6 +647,10 @@ public final class JavaProxyFactory {
 
 		if (methods != null) {
 			for (SimpleMethod m: methods) {
+				String nm = m.getName();
+				// java.lang.Object members: the proxy inherits natural behaviour from its java base
+				if ("toString".equals(nm) || "hashCode".equals(nm) || "equals".equals(nm) || "getClass".equals(nm) || "clone".equals(nm) || "finalize".equals(nm) || "notify".equals(nm) || "notifyAll".equals(nm) || "wait".equals(nm)) continue;
+				if (providesJavaSuper(cfc, nm, m.getParameterClasses())) continue;
 				_createMethod(cw, mDone, m, className, TYPE_CFC);
 			}
 		}
@@ -555,7 +673,20 @@ public final class JavaProxyFactory {
 
 		Method[] methods = clazz.getMethods();
 		if (methods != null) for (int i = 0; i < methods.length; i++) {
-			_createMethod(cw, mDone, new SimpleMethodReflect(methods[i]), className, TYPE_CFC);
+			if (clazz == Component.class) {
+			if ("call".equals(methods[i].getName())) {
+				Class<?>[] pts = methods[i].getParameterTypes();
+				_createMethodJavaSuper(cw, mDone, new SimpleMethodReflect(methods[i]), className, pts.length == 3 ? (pts[1] == String.class ? 1 : 2) : 0);
+			}
+				else _createMethodDirect(cw, mDone, new SimpleMethodReflect(methods[i]), className);
+			}
+			else {
+				// super-interface methods (Component extends Struct/Objects/CIObject → Collection.size() etc.):
+				// when the java base already provides the signature the proxy must inherit the real java
+				// behaviour — a CFML-call template would shadow it with a broken delegate.
+				if (providesJavaSuper(cfc, methods[i].getName(), methods[i].getParameterTypes())) continue;
+				_createMethod(cw, mDone, new SimpleMethodReflect(methods[i]), className, TYPE_CFC);
+			}
 		}
 	}
 
@@ -640,7 +771,7 @@ public final class JavaProxyFactory {
 		}
 	}
 
-	private static void _createMethod(ClassWriter cw, Map<String, Class> mDone, SimpleMethod src, String className, short type) {
+	private static void _createMethod(ClassWriter cw, Map<String, Class> mDone, SimpleMethod src, String className, short type) throws IOException {
 		// TODO allow return type of the class itself
 		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
 		final Class<?> classRtn = src.getReturnClass(Object.class);
@@ -653,6 +784,29 @@ public final class JavaProxyFactory {
 			return;
 		}
 		mDone.put(str, classRtn);
+
+		if (type == TYPE_CFC && "castToString".equals(src.getName())) {
+			_createMethodCfcDelegate(cw, src, className);
+			return;
+		}
+
+		// Component protocol overloads leaking out of ComponentImpl via getSimpleMethods must not get the
+		// "call the CFML function named after this method" template: the expression layer invokes these
+		// overloads directly and the java method name is not a cfml member.
+		if (type == TYPE_CFC && classArgs.length > 1 && classArgs[0] == PageContext.class) {
+			String mn = src.getName();
+			if ("call".equals(mn) && (classArgs[1] == String.class || classArgs[1] == lucee.runtime.type.Collection.Key.class)) {
+				mDone.remove(str); // the put above would trip _createMethodJavaSuper's own dedup
+
+				_createMethodJavaSuper(cw, mDone, src, className, classArgs.length == 3 ? (classArgs[1] == String.class ? 1 : 2) : 0);
+				return;
+			}
+			if ("get".equals(mn) || "set".equals(mn) || "castToString".equals(mn)) {
+				_createMethodCfcDelegate(cw, src, className);
+				return;
+			}
+		}
+
 
 		Type[] typeArgs = ASMUtil.toTypes(classArgs);
 		Type typeRtn = Type.getType(classRtn);

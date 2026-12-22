@@ -43,6 +43,7 @@ import lucee.runtime.type.util.KeyConstants;
 import lucee.runtime.type.Collection.Key;
 import lucee.runtime.type.KeyImpl;
 import lucee.commons.lang.StringUtil;
+import lucee.transformer.bytecode.util.JavaProxyFactory;
 
 public final class _CreateComponent {
 
@@ -102,7 +103,7 @@ public final class _CreateComponent {
 					EntityNew.setPropeties(pc, cfc, args, true);
 				}
 			}
-			return cfc;
+			return javaSuperWrap(pc, cfc);
 		}
 
 		Object rtn;
@@ -144,10 +145,24 @@ public final class _CreateComponent {
 
 		}
 		if (rtn == null && cfc != null) {
-			return cfc;
+			return javaSuperWrap(pc, cfc);
 		}
+		return rtn == cfc ? javaSuperWrap(pc, cfc) : rtn;
+	}
 
-		return rtn;
+	/**
+	 * component extends="java:X": the runtime instance is the ComponentImpl; CFML holds a generated
+	 * wrapper that extends X and delegates to it, so the object CFML sees is-a X.
+	 */
+	private static Object javaSuperWrap(PageContext pc, ComponentImpl cfc) throws PageException {
+		Class<?> javaSuper = cfc.getJavaSuperClass();
+		if (javaSuper == null) return cfc;
+		try {
+			return JavaProxyFactory.createProxy(pc, cfc, javaSuper, Component.class);
+		}
+		catch (java.io.IOException e) {
+			throw new ApplicationException("component extends=[" + javaSuper.getName() + "]: " + e.getMessage());
+		}
 	}
 
 	/**

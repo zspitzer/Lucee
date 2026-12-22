@@ -153,6 +153,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	ComponentImpl base;
 	private PageSource pageSource;
 	private ComponentPageImpl cp;
+	private Class<?> javaSuperClass;
 	private ComponentScope scope;
 
 	// for all the same
@@ -491,6 +492,32 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		return trgMap;
 	}
 
+	private Class<?> loadJavaSuperClass(String fqn) throws PageException {
+		Class<?> cls;
+		try {
+			cls = ClassUtil.loadClass(fqn);
+		}
+		catch (ClassException e) {
+			throw new ApplicationException("component extends=[" + properties.extend + "]: " + e.getMessage());
+		}
+		if (cls.isInterface())
+			throw new ApplicationException("component extends=[" + properties.extend + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
+		// abstract bases are fine: the generated wrapper implements the abstract methods
+		// through the CFML UDF delegates getSimpleMethods produces for the CFC's own members
+		try {
+			cls.getConstructor();
+		}
+		catch (NoSuchMethodException e) {
+			throw new ApplicationException("component extends=[" + properties.extend + "]: a public no-arg constructor is required");
+		}
+		return cls;
+	}
+
+	public Class<?> getJavaSuperClass() {
+		return javaSuperClass;
+	}
+
+
 	/**
 	 * initalize the Component
 	 * 
@@ -498,12 +525,19 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	 * @param componentPage
 	 * @throws PageException
 	 */
+
 	public void init(PageContext pageContext, ComponentPageImpl componentPage, boolean executeConstr) throws PageException {
 		this.pageSource = componentPage.getPageSource();
 
 		// extends
 		if (!StringUtil.isEmpty(properties.extend)) {
-			base = ComponentLoader.searchComponent(pageContext, componentPage.getPageSource(), properties.extend, Boolean.TRUE, null, true, executeConstr);
+			String extend = properties.extend.trim();
+			if (extend.startsWith("java:")) {
+				javaSuperClass = loadJavaSuperClass(extend.substring(5).trim());
+			}
+			else {
+				base = ComponentLoader.searchComponent(pageContext, componentPage.getPageSource(), properties.extend, Boolean.TRUE, null, true, executeConstr);
+			}
 		}
 		else {
 			base = ((ConfigWebPro) pageContext.getConfig()).getBaseComponentInstance(pageContext, componentPage, executeConstr);

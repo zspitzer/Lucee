@@ -203,6 +203,11 @@ public final class ComponentLoader {
 		Object obj = _search(pc, loadingLocation, rawPath, searchLocal, searchRoot, executeConstr, returnType, pc.getCurrentPageSource(null), isExtendedComponent, validate);
 
 		if (obj == null && throwOnMissing) {
+		if (rawPath != null && rawPath.trim().startsWith("java:")) {
+			throw new ExpressionException(
+					"[" + rawPath + "] is a java class: components can only extend other components; java interfaces can be implemented with the implements attribute (implements=\"java:fqn\")");
+		}
+
 			throw new ExpressionException("invalid " + toStringType(returnType) + " definition, can't find " + toStringType(returnType) + " [" + rawPath + "]");
 		}
 		return obj;

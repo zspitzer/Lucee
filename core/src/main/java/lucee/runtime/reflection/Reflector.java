@@ -532,6 +532,7 @@ public final class Reflector {
 		try {
 			JavaAnnotation ja = getJavaAnnotation(pc, trgClass != null ? trgClass.getClassLoader() : SystemUtil.getCoreClassLoader(), src);
 			Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
+		if (_extends == null && src instanceof lucee.runtime.ComponentImpl) _extends = ((lucee.runtime.ComponentImpl) src).getJavaSuperClass();
 			return JavaProxyFactory.createProxy(pc, src, _extends, merge(extractImplements(pc, src, ja, trgClass, rating), interfaces));
 		}
 		catch (Exception e) {
