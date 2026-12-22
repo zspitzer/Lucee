@@ -103,9 +103,10 @@ public final class _CreateComponent {
 					EntityNew.setPropeties(pc, cfc, args, true);
 				}
 			}
-			return javaSuperWrap(pc, cfc);
+			return javaSuperWrap(pc, cfc, EMPTY);
 		}
 
+		Object[] ctorArgs = EMPTY;
 		Object rtn;
 		// no arguments
 		if (objArr.length == (hasType ? 2 : 1)) {
@@ -133,7 +134,10 @@ public final class _CreateComponent {
 				if (args[i] instanceof FunctionValue)
 					throw new ExpressionException("invalid argument definition, when using named parameters to a function, every parameter must have a name.");
 			}
-			if (cfc != null) rtn = cfc.call(pc, initKey, args);
+			if (cfc != null) {
+				rtn = cfc.call(pc, initKey, args);
+				ctorArgs = args;
+			}
 			else {
 				try {
 					rtn = ClassUtil.loadInstance(cls, args);
@@ -145,20 +149,20 @@ public final class _CreateComponent {
 
 		}
 		if (rtn == null && cfc != null) {
-			return javaSuperWrap(pc, cfc);
+			return javaSuperWrap(pc, cfc, ctorArgs);
 		}
-		return rtn == cfc ? javaSuperWrap(pc, cfc) : rtn;
+		return rtn == cfc ? javaSuperWrap(pc, cfc, ctorArgs) : rtn;
 	}
 
 	/**
 	 * component extends="java:X": the runtime instance is the ComponentImpl; CFML holds a generated
 	 * wrapper that extends X and delegates to it, so the object CFML sees is-a X.
 	 */
-	private static Object javaSuperWrap(PageContext pc, ComponentImpl cfc) throws PageException {
+	private static Object javaSuperWrap(PageContext pc, ComponentImpl cfc, Object[] args) throws PageException {
 		Class<?> javaSuper = cfc.getJavaSuperClass();
 		if (javaSuper == null) return cfc;
 		try {
-			return JavaProxyFactory.createProxy(pc, cfc, javaSuper, Component.class);
+			return JavaProxyFactory.createProxy(pc, cfc, javaSuper, new Class[] { Component.class }, args);
 		}
 		catch (java.io.IOException e) {
 			throw new ApplicationException("component extends=[" + javaSuper.getName() + "]: " + e.getMessage());

@@ -1,6 +1,15 @@
 package lucee.runtime.java;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+import lucee.runtime.exp.ApplicationException;
 import java.lang.reflect.Method;
 
 import lucee.runtime.Component;
@@ -91,5 +100,64 @@ public final class JavaSuperUtil {
 		}
 		return out;
 	}
+
+	/**
+	 * Super-ctor passthrough: the generated proxy ctor asks which base constructor fits these
+	 * args — same arity, best score (the house best-guess: instance-fits, castable, never
+	 * ambiguous-fail), deterministic tie-break by parameter type names. Casts args in place for
+	 * the chosen ctor so the generated branch can CHECKCAST safely. Returns the index into
+	 * superCtorCandidates(), or -1 when nothing fits.
+	 */
+	public static int selectSuperCtor(Class<?> base, Object[] args) throws PageException {
+		Constructor<?>[] ctors = superCtorCandidates(base);
+		int best = -1;
+		int bestScore = 3;
+		for (int i = 0; i < ctors.length; i++) {
+			Constructor<?> c = ctors[i];
+			if (c.isVarArgs()) continue;
+			Class<?>[] pts = c.getParameterTypes();
+			if (pts.length != args.length) continue;
+			int score = score(pts, args);
+			if (score < bestScore) {
+				bestScore = score;
+				best = i;
+				if (score == 0) break;
+			}
+		}
+		if (best >= 0) {
+			Object[] cast = convert(ctors[best].getParameterTypes(), args);
+			System.arraycopy(cast, 0, args, 0, cast.length);
+		}
+		return best;
+	}
+
+	/**
+	 * Candidate super constructors in a deterministic order: public/protected (a subclass proxy
+	 * may legally call them), sorted by arity then parameter type names — the generated branch
+	 * chain and selectSuperCtor() must agree on indices.
+	 */
+	public static Constructor<?>[] superCtorCandidates(Class<?> base) {
+		Constructor<?>[] all = base.getDeclaredConstructors();
+		List<Constructor<?>> list = new ArrayList<Constructor<?>>();
+		for (Constructor<?> c: all) {
+			int mod = c.getModifiers();
+			if (Modifier.isPublic(mod) || Modifier.isProtected(mod)) list.add(c);
+		}
+		Collections.sort(list, new Comparator<Constructor<?>>() {
+			public int compare(Constructor<?> a, Constructor<?> b) {
+				if (a.getParameterTypes().length != b.getParameterTypes().length) return a.getParameterTypes().length - b.getParameterTypes().length;
+				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+			}
+		});
+		return list.toArray(new Constructor<?>[0]);
+	}
+
+	/**
+	 * Returned (not thrown) for the generated ctor's no-match branch so the bytecode can athrow it.
+	 */
+	public static PageException noSuperCtorError(Class<?> base, int arity) {
+		return new ApplicationException("component extends=[" + base.getName() + "]: no public or protected constructor matching " + arity + " argument(s)");
+	}
+
 
 }

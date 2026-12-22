@@ -115,6 +115,9 @@ public final class JavaProxyFactory {
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_0 = new org.objectweb.asm.commons.Method("<init>", Types.VOID, new Type[] {});
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_2 = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
 			new Type[] { Types.CONFIG_WEB, Types.COMPONENT });
+
+	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_ARGS = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
+			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.OBJECT_ARRAY, Type.getType(int.class) });
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_UDF = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
 			new Type[] { Types.CONFIG_WEB, Types.UDF });
 
@@ -261,6 +264,10 @@ public final class JavaProxyFactory {
 	}
 
 	public static Object createProxy(PageContext pc, final Component cfc, Class extendz, Class... interfaces) throws PageException, IOException {
+		return createProxy(pc, cfc, extendz, interfaces, new Object[0]);
+	}
+
+	public static Object createProxy(PageContext pc, final Component cfc, Class extendz, Class[] interfaces, Object[] args) throws PageException, IOException {
 		PageContextImpl pci = (PageContextImpl) pc;
 		DirectoryProvider dp;
 		ClassLoader cl = getRPCClassLoaderFromClasses(pc, extendz, interfaces);
@@ -272,22 +279,28 @@ public final class JavaProxyFactory {
 		boolean hasTemplates = false;
 		if (extendz == null) extendz = Object.class;
 		else hasTemplates = true;
+		boolean hasNoArgSuper = true;
+
 		if (extendz != Object.class) {
 			if (extendz.isInterface()) throw new IOException("definition [" + extendz.getName() + "] is an interface and cannot be a superclass");
-			try {
-				java.lang.reflect.Constructor<?> ctor;
-				try {
-					ctor = extendz.getConstructor();
-				}
-				catch (NoSuchMethodException e) {
-					// the generated proxy is a subclass, so a protected no-arg super() is legal bytecode
-					ctor = extendz.getDeclaredConstructor();
-					if (!Modifier.isPublic(ctor.getModifiers()) && !Modifier.isProtected(ctor.getModifiers())) throw e;
+			// the generated proxy is a subclass, so protected super ctors are legal bytecode too
+			Constructor<?>[] superCtors = JavaSuperUtil.superCtorCandidates(extendz);
+			if (superCtors.length == 0) throw new IOException("definition [" + extendz.getName() + "] has no public or protected constructor");
+			hasNoArgSuper = false;
+			for (Constructor<?> c: superCtors) {
+				if (c.getParameterTypes().length == 0) {
+					hasNoArgSuper = true;
+					break;
 				}
 			}
-			catch (NoSuchMethodException e) {
-				throw new IOException("definition [" + extendz.getName() + "] has no public or protected no-arg constructor");
-			}
+		}
+
+		// selection happens here (Java side): the generated ctor can't reference `this` or LDC
+		// a Class constant before super() — it receives the chosen index as a plain int parameter
+		int sel = 0;
+		if (extendz != Object.class) {
+			sel = JavaSuperUtil.selectSuperCtor(extendz, args);
+			if (sel < 0) throw Caster.toPageException(JavaSuperUtil.noSuperCtorError(extendz, args.length));
 		}
 
 
@@ -318,7 +331,7 @@ public final class JavaProxyFactory {
 		if (classFile.exists()) {
 			// we already have it in store
 			try {
-				Object obj = newInstance(cl, className, pc.getConfig(), cfc);
+				Object obj = newInstance(cl, className, pc.getConfig(), cfc, args, sel);
 				if (obj != null) return obj;
 			}
 			catch (Throwable t) {
@@ -345,6 +358,9 @@ public final class JavaProxyFactory {
 				// CFMLEngineFactory.getInstance().createPageContext(null, null, null, null, null, null, null, null,
 				// null, -1, true);
 
+				// 0-arg and 2-arg ctors exist only when the base has a no-arg super(): without
+				// one, super() wouldn't verify and the whole class would fail to load
+				if (hasNoArgSuper) {
 				// Constructor with 0 arguments
 				{
 					GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC, CONSTRUCTOR_CONFIG_CFC_0, null, null, cw);
@@ -437,6 +453,68 @@ public final class JavaProxyFactory {
 
 					adapter.endMethod();
 				}
+				}
+
+				// Constructor with args: super-ctor passthrough — the new-expression's args pick
+				// the base constructor (scored best-guess, see JavaSuperUtil.selectSuperCtor)
+				{
+					Constructor<?>[] superCtors = JavaSuperUtil.superCtorCandidates(extendz);
+					GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC, CONSTRUCTOR_CONFIG_CFC_ARGS, null, null, cw);
+					Label begin = new Label();
+					Label lThrow = new Label();
+					adapter.visitLabel(begin);
+					// sel arrives as a parameter — chosen Java-side in createProxy
+					adapter.visitVarInsn(Opcodes.ILOAD, 4);
+					adapter.visitJumpInsn(Opcodes.IFLT, lThrow);
+					// one branch per candidate ctor, each with its own epilogue — no join point,
+					// COMPUTE_FRAMES never has to merge different super(...) calls
+					for (int k = 0; k < superCtors.length; k++) {
+						Label lNext = new Label();
+						adapter.visitVarInsn(Opcodes.ILOAD, 4);
+						adapter.push(k);
+						adapter.visitJumpInsn(Opcodes.IF_ICMPNE, lNext);
+						// this goes first: invokespecial <init> wants [uninitializedThis, args...]
+						adapter.loadThis();
+						Class<?>[] pts = superCtors[k].getParameterTypes();
+						for (int i = 0; i < pts.length; i++) {
+							adapter.visitVarInsn(Opcodes.ALOAD, 3);
+							adapter.push(i);
+							adapter.visitInsn(Opcodes.AALOAD);
+							if (pts[i].isPrimitive()) {
+								adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(boxedClass(pts[i])).getInternalName());
+								adapter.invokeVirtual(Type.getType(boxedClass(pts[i])),
+											new org.objectweb.asm.commons.Method(unboxMethod(pts[i]), Type.getType(pts[i]), new Type[0]));
+							}
+							else adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getInternalName(pts[i]));
+						}
+						adapter.invokeConstructor(typeExtends, new org.objectweb.asm.commons.Method("<init>", Types.VOID, ASMUtil.toTypes(pts)));
+						adapter.visitVarInsn(Opcodes.ALOAD, 0);
+						adapter.visitVarInsn(Opcodes.ALOAD, 1);
+						adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "config", CONFIG_WEB_NAME);
+						adapter.visitVarInsn(Opcodes.ALOAD, 0);
+						adapter.visitVarInsn(Opcodes.ALOAD, 2);
+						adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "cfc", COMPONENT_NAME);
+						adapter.visitInsn(Opcodes.RETURN);
+						adapter.visitLabel(lNext);
+					}
+					// sel == -1 (no matching ctor) or out of range (impossible): clean error
+					adapter.visitLabel(lThrow);
+					adapter.visitTypeInsn(Opcodes.NEW, "java/lang/IllegalStateException");
+					adapter.visitInsn(Opcodes.DUP);
+					adapter.visitLdcInsn("no matching super constructor — factory guard should have caught this");
+					adapter.invokeConstructor(Type.getType(IllegalStateException.class),
+							new org.objectweb.asm.commons.Method("<init>", Types.VOID, new Type[] { Types.STRING }));
+					adapter.visitInsn(Opcodes.ATHROW);
+					Label end = new Label();
+					adapter.visitLabel(end);
+					adapter.visitLocalVariable("this", descriptor, null, begin, end, 0);
+					adapter.visitLocalVariable("config", CONFIG_WEB_NAME, null, begin, end, 1);
+					adapter.visitLocalVariable("cfc", COMPONENT_NAME, null, begin, end, 2);
+					adapter.visitLocalVariable("args", Type.getDescriptor(Object[].class), null, begin, end, 3);
+					adapter.visitLocalVariable("sel", Type.getType(int.class).getDescriptor(), null, begin, end, 4);
+					adapter.endMethod();
+				}
+
 
 				// create toComponent
 				{
@@ -486,7 +564,7 @@ public final class JavaProxyFactory {
 					IOUtil.copy(new ByteArrayInputStream(barr), classFile, true);
 
 					Class<?> clazz = ((ExtendableClassLoader) cl).loadClass(className, barr);
-					return newInstance(clazz, pc.getConfig(), cfc);
+					return newInstance(clazz, pc.getConfig(), cfc, args, sel);
 				}
 				catch (Exception e) {
 					throw Caster.toPageException(e);
@@ -494,7 +572,7 @@ public final class JavaProxyFactory {
 			}
 
 			try {
-				return newInstance(cl, className, pc.getConfig(), cfc);
+				return newInstance(cl, className, pc.getConfig(), cfc, args, sel);
 			}
 			catch (Exception e) {
 				throw Caster.toPageException(e);
@@ -614,6 +692,21 @@ public final class JavaProxyFactory {
 		return null;
 	}
 
+	/**
+	 * True when the java base has a FINAL method of the same name+arity — a generated delegate
+	 * would collide with it (VerifyError "overrides final"): Component.getName() vs Thread.getName().
+	 * The inherited final method also satisfies the interface contract when signatures match.
+	 */
+	private static boolean finalBaseMethod(Component cfc, String name, int arity) {
+		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
+		if (base == null) return false;
+		for (java.lang.reflect.Method m: base.getMethods()) {
+			if (Modifier.isStatic(m.getModifiers())) continue;
+			if (m.getName().equals(name) && m.getParameterTypes().length == arity && Modifier.isFinal(m.getModifiers())) return true;
+		}
+		return false;
+	}
+
 
 
 
@@ -675,6 +768,9 @@ public final class JavaProxyFactory {
 				// exact signature — a delegate typed from the loose CFML function could never override it
 				java.lang.reflect.Method baseOverride = findBaseOverride(cfc, nm, m.getParameterClasses().length);
 				if (baseOverride != null) {
+				// a final base method can't be overridden — a delegate would be a VerifyError
+				// at class load (Thread.getName()); the real java one is inherited
+				if (Modifier.isFinal(baseOverride.getModifiers())) continue;
 					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
 					continue;
 				}
@@ -706,9 +802,12 @@ public final class JavaProxyFactory {
 				Class<?>[] pts = methods[i].getParameterTypes();
 				_createMethodJavaSuper(cw, mDone, new SimpleMethodReflect(methods[i]), className, pts.length == 3 ? (pts[1] == String.class ? 1 : 2) : 0);
 			}
-				else _createMethodDirect(cw, mDone, new SimpleMethodReflect(methods[i]), className);
+				else if (!finalBaseMethod(cfc, methods[i].getName(), methods[i].getParameterTypes().length)) _createMethodDirect(cw, mDone, new SimpleMethodReflect(methods[i]), className);
 			}
 			else {
+				// final base methods can't be overridden — a generated delegate would be a
+				// VerifyError at class load (Thread.getName()); the real java one is inherited
+				if (Modifier.isFinal(methods[i].getModifiers())) continue;
 				// super-interface methods (Component extends Struct/Objects/CIObject → Collection.size() etc.):
 				// when the java base already provides the signature the proxy must inherit the real java
 				// behaviour — a CFML-call template would shadow it with a broken delegate.
@@ -972,6 +1071,41 @@ public final class JavaProxyFactory {
 			throws IllegalArgumentException, InstantiationException, IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException {
 		Constructor<?> constr = _clazz.getConstructor(new Class[] { ConfigWeb.class, Component.class });
 		return constr.newInstance(new Object[] { config, cfc });
+	}
+
+	private static Object newInstance(ClassLoader cl, String className, ConfigWeb config, Component cfc, Object[] args, int sel) throws IllegalArgumentException, InstantiationException,
+			IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException, ClassNotFoundException {
+		return newInstance(cl.loadClass(className), config, cfc, args, sel);
+	}
+
+	private static Object newInstance(Class<?> _clazz, ConfigWeb config, Component cfc, Object[] args, int sel)
+			throws IllegalArgumentException, InstantiationException, IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException {
+		Constructor<?> constr = _clazz.getConstructor(new Class[] { ConfigWeb.class, Component.class, Object[].class, int.class });
+		return constr.newInstance(new Object[] { config, cfc, args, sel });
+	}
+
+	private static Class<?> boxedClass(Class<?> t) {
+		if (t == int.class) return Integer.class;
+		if (t == long.class) return Long.class;
+		if (t == double.class) return Double.class;
+		if (t == boolean.class) return Boolean.class;
+		if (t == float.class) return Float.class;
+		if (t == short.class) return Short.class;
+		if (t == byte.class) return Byte.class;
+		if (t == char.class) return Character.class;
+		return t;
+	}
+
+	private static String unboxMethod(Class<?> t) {
+		if (t == int.class) return "intValue";
+		if (t == long.class) return "longValue";
+		if (t == double.class) return "doubleValue";
+		if (t == boolean.class) return "booleanValue";
+		if (t == float.class) return "floatValue";
+		if (t == short.class) return "shortValue";
+		if (t == byte.class) return "byteValue";
+		if (t == char.class) return "charValue";
+		return null;
 	}
 
 	private static String createClassName(String appendix, Component cfc, Resource resource, Class extendz, Class... interfaces) {

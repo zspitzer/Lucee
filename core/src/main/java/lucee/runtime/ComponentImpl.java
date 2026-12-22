@@ -510,20 +510,10 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			throw new ApplicationException("component extends=[" + properties.extend + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
 		// abstract bases are fine: the generated wrapper implements the abstract methods
 		// through the CFML UDF delegates getSimpleMethods produces for the CFC's own members
-		try {
-			java.lang.reflect.Constructor<?> ctor;
-			try {
-				ctor = cls.getConstructor();
-			}
-			catch (NoSuchMethodException e) {
-				// the generated proxy is a subclass, so a protected no-arg super() is legal bytecode
-				ctor = cls.getDeclaredConstructor();
-				if (!java.lang.reflect.Modifier.isPublic(ctor.getModifiers()) && !java.lang.reflect.Modifier.isProtected(ctor.getModifiers())) throw e;
-			}
-		}
-		catch (NoSuchMethodException e) {
-			throw new ApplicationException("component extends=[" + properties.extend + "]: a public or protected no-arg constructor is required");
-		}
+		// the generated proxy dispatches to a scored super ctor — any public or protected
+		// constructor can serve; a base with none can't be subclassed at all
+		if (lucee.runtime.java.JavaSuperUtil.superCtorCandidates(cls).length == 0)
+			throw new ApplicationException("component extends=[" + properties.extend + "]: has no public or protected constructor");
 		return cls;
 	}
 
