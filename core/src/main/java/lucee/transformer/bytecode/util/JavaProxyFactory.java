@@ -570,11 +570,11 @@ public final class JavaProxyFactory {
 				boolean javaSuper = cfc instanceof ComponentImpl && ((ComponentImpl) cfc).getJavaSuperClass() != null;
 				// cfml-first only for java-extends wrappers: bridge the CFC's own members before the
 				// interface delegates so a CFC function named after a base/Component method wins
-				if (javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
+				if (javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
 				for (int i = 0; i < interfaces.length; i++) {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
-				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
+				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
 
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,
 				// so widening is legal bytecode and CFML's public-only member lookup can see them;
@@ -800,6 +800,30 @@ public final class JavaProxyFactory {
 				|| "notifyAll".equals(name) || "wait".equals(name);
 	}
 
+	private static String methodKey(String name, Class<?>[] pts) {
+		return name + "(" + Reflector.getDspMethods(pts) + ")";
+	}
+
+	// keys the interface loop will emit: the declared signature must own the slot, so the
+	// cfml-first bridge skips them. Mirrors the loop's decisions — Component protocol delegates
+	// stay out of the race (a CFC member named after a protocol method wins), statics are
+	// skipped, and what the java base already provides concrete is skipped too: no delegate,
+	// no claim.
+	private static Set<String> claimedInterfaceKeys(Component cfc, Class[] interfaces) {
+		Set<String> claimed = new HashSet<String>();
+		if (interfaces == null) return claimed;
+		for (Class<?> clazz: interfaces) {
+			if (clazz == Component.class) continue;
+			for (Method m: clazz.getMethods()) {
+				int mod = m.getModifiers();
+				if (Modifier.isStatic(mod)) continue;
+				if (providesJavaSuper(cfc, m.getName(), m.getParameterTypes())) continue;
+				claimed.add(methodKey(m.getName(), m.getParameterTypes()));
+			}
+		}
+		return claimed;
+	}
+
 
 
 
@@ -827,9 +851,15 @@ public final class JavaProxyFactory {
 		}
 	}
 
-	private static void createProxyFromComponentInterface(ClassLoader cl, ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, Component cfc, String className) throws IOException {
+	private static void createProxyFromComponentInterface(ClassLoader cl, ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, Component cfc, String className, Class[] interfaces) throws IOException {
 		if (cDone.contains(cfc.getClass())) return;
 		cDone.add(cfc.getClass());
+
+		// an interface-declared signature owns its slot: the delegate satisfies the JVM contract
+		// and routes to the CFML member by name, converting to the declared return type — a
+		// cfml-first bridge with a different return would dedup the declared method away
+		// silently (AbstractMethodError at the first java-side call)
+		Set<String> claimed = claimedInterfaceKeys(cfc, interfaces);
 
 		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
 		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, cfci, ComponentImpl.ACCESS_PUBLIC);
@@ -844,9 +874,11 @@ public final class JavaProxyFactory {
 					// a final base method can't be overridden — a delegate would be a VerifyError
 					// at class load (Thread.getName()); the real java one is inherited
 					if (Modifier.isFinal(baseOverride.getModifiers())) continue;
+					if (claimed.contains(methodKey(nm, baseOverride.getParameterTypes()))) continue;
 					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
 					continue;
 				}
+				if (claimed.contains(methodKey(nm, m.getParameterClasses(Object.class)))) continue;
 				_createMethod(cw, mDone, m, className, TYPE_CFC);
 			}
 		}

@@ -72,6 +72,20 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( findNoCase( "use the implements attribute", msg ) > 0 ).toBeTrue();
 			} );
 
+			it( title="a CFML member serving an interface contract keeps the declared signature", body=function( currentSpec ) {
+				var c = new LDEV1529.CmpChild();
+				expect( isInstanceOf( c, "java.util.Comparator" ) ).toBeTrue();
+				var objClass = createObject( "java", "java.lang.Object" ).getClass();
+				var cm = c.getClass().getMethod( "compare", [ objClass, objClass ] );
+				expect( cm.getReturnType().getName() ).toBe( "int" );
+				expect( c.compare( "b", "a" ) ).toBe( 1 );
+				c.add( "b" );
+				c.add( "a" );
+				c.add( "c" );
+				c.sort( c );
+				expect( c.toString() ).toBe( "[a, b, c]" );
+			} );
+
 		} );
 
 		describe( "LDEV-1529 A4: this binding and java surface", function() {
