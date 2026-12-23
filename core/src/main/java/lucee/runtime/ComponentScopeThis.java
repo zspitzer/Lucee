@@ -27,6 +27,7 @@ import lucee.runtime.dump.DumpData;
 import lucee.runtime.dump.DumpProperties;
 import lucee.runtime.dump.DumpTable;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.type.Collection;
 import lucee.runtime.type.Struct;
 import lucee.runtime.type.StructImpl;
@@ -276,6 +277,8 @@ public final class ComponentScopeThis extends StructSupport implements Component
 			return MemberUtil.call(pc, this, key, arguments, new short[] { CFTypes.TYPE_STRUCT }, new String[] { "struct" });
 			// throw ComponentUtil.notFunction(component, key, m.getValue(),access);
 		}
+		Object proxy = component.getJavaProxy();
+		if (proxy != null) return JavaSuperUtil.call(pc, component, proxy, key, arguments, access);
 		return MemberUtil.call(pc, this, key, arguments, new short[] { CFTypes.TYPE_STRUCT }, new String[] { "struct" });
 		// throw ComponentUtil.notFunction(component, key, null,access);
 	}

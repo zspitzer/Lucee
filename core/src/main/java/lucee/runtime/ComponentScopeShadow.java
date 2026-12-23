@@ -33,6 +33,7 @@ import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.exp.PageRuntimeException;
 import lucee.runtime.op.Duplicator;
 import lucee.runtime.type.Collection;
 import lucee.runtime.type.Struct;
@@ -145,7 +146,10 @@ public final class ComponentScopeShadow extends StructSupport implements Compone
 		// slow path: special keys (SUPER/THIS/STATIC can never be in the shadow map — set() blocks them)
 		if (key.equalsIgnoreCase(KeyConstants._SUPER)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(pc), component);
-			return SuperComponent.superInstance((ComponentImpl) ac.getBaseComponent());
+			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
+			if (base == null && component.getJavaSuperClass() != null)
+				throw new PageRuntimeException("component extends=[" + component.getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
+			return SuperComponent.superInstance(base);
 		}
 		if (key.equalsIgnoreCase(KeyConstants._THIS)) return component.top;
 		if (key.equalsIgnoreCase(KeyConstants._STATIC)) return component.staticScope();

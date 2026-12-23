@@ -22,6 +22,7 @@ import java.io.Externalizable;
 import java.io.IOException;
 import java.io.ObjectInput;
 import java.io.ObjectOutput;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -81,6 +82,8 @@ import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.exp.PageRuntimeException;
+import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.functions.dynamicEvaluation.EvaluateComponent;
 import lucee.runtime.functions.system.ContractPath;
 import lucee.runtime.interpreter.CFMLExpressionInterpreter;
@@ -870,6 +873,17 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private static final Collection.Key MISSING_METHOD_ARGS = KeyImpl.getInstance("missingMethodArguments");
 
 	public Object onMissingMethod(PageContext pc, int access, Member member, String name, Object _args[], Struct _namedArgs, boolean superAccess) throws PageException {
+		// java-extends: a base method serving this call wins over onMissingMethod — is-a must hold
+		// for names the base really serves; abstract bases dispatch virtually onto the wrapper's
+		// delegates, so unimplemented names still land here
+		if (_args != null) {
+			Object proxy = getJavaProxy();
+			if (proxy != null) {
+				Method m = JavaSuperUtil.findBaseMethod(proxy, name, _args);
+				if (m != null) return JavaSuperUtil.invokeBaseMethod(m, proxy, _args);
+			}
+		}
+
 		Member ommm = access == -1 ? getMember(pc, KeyConstants._onmissingmethod, false, superAccess) : getMember(access, KeyConstants._onmissingmethod, false, superAccess);
 		if (ommm instanceof UDF) {
 			Argument args = new ArgumentImpl();
@@ -1209,7 +1223,10 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		// check super
 		if (dataMember && access == ACCESS_PRIVATE && key.equalsIgnoreCase(KeyConstants._super)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(), this);
-			return SuperComponent.superMember((ComponentImpl) ac.getBaseComponent());
+			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
+			if (base == null && getJavaSuperClass() != null)
+				throw new PageRuntimeException("component extends=[" + getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
+			return SuperComponent.superMember(base);
 			// return SuperComponent . superMember(base);
 		}
 		if (superAccess) {
@@ -1244,7 +1261,10 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		// check super
 		if (dataMember && key.equalsIgnoreCase(KeyConstants._super) && isPrivate(pc)) {
 			Component ac = ComponentUtil.getCurrentComponent(pc, this);
-			return SuperComponent.superMember((ComponentImpl) ac.getBaseComponent());
+			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
+			if (base == null && getJavaSuperClass() != null)
+				throw new PageRuntimeException("component extends=[" + getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
+			return SuperComponent.superMember(base);
 		}
 		if (superAccess) {
 			return _udfs.get(key);

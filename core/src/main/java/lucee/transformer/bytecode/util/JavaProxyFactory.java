@@ -575,6 +575,11 @@ public final class JavaProxyFactory {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
 				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
+
+				// protected base methods get a public super-bridge: the generated proxy is a subclass,
+				// so widening is legal bytecode and CFML's public-only member lookup can see them;
+				// a CFC override already won via the cfml-first bridge (mDone)
+				if (extendz != Object.class) createProtectedSuperBridges(cw, mDone, extendz, classPath);
 				// }
 				cw.visitEnd();
 
@@ -720,6 +725,28 @@ public final class JavaProxyFactory {
 			clazz = clazz.getSuperclass();
 		}
 		return list;
+	}
+
+	private static void createProtectedSuperBridges(ClassWriter cw, Map<String, Class> mDone, Class<?> base, String className) {
+		for (Method m: getBaseMethods(base)) {
+			int mod = m.getModifiers();
+			if (!Modifier.isProtected(mod) || Modifier.isAbstract(mod)) continue;
+			if (isObjectMethod(m.getName())) continue;
+			String str = m.getName() + "(" + Reflector.getDspMethods(m.getParameterTypes()) + ")";
+			if (mDone.get(str) != null) continue;
+			mDone.put(str, m.getReturnType());
+			Type[] typeArgs = ASMUtil.toTypes(m.getParameterTypes());
+			Type typeRtn = Type.getType(m.getReturnType());
+			org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(m.getName(), typeRtn, typeArgs);
+			GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
+			adapter.loadThis();
+			for (int i = 0; i < typeArgs.length; i++) {
+				adapter.visitVarInsn(typeArgs[i].getOpcode(Opcodes.ILOAD), i + 1);
+			}
+			adapter.visitMethodInsn(Opcodes.INVOKESPECIAL, Type.getType(m.getDeclaringClass()).getInternalName(), m.getName(), Type.getMethodDescriptor(typeRtn, typeArgs), false);
+			adapter.returnValue();
+			adapter.endMethod();
+		}
 	}
 
 	private static boolean providesJavaSuper(Component cfc, String name, Class<?>[] pts) {

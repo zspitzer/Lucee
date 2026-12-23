@@ -73,6 +73,61 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			} );
 
 		} );
+
+		describe( "LDEV-1529 A4: this binding and java surface", function() {
+
+			it( title="return this from a CFML method keeps is-a", body=function( currentSpec ) {
+				var impl = new LDEV1529.PureImplChild();
+				expect( isInstanceOf( impl.getSelf(), "lucee.test.ldev1529.CallbackBase" ) ).toBeTrue();
+			} );
+
+			it( title="this inside a CFML method is the object the caller holds", body=function( currentSpec ) {
+				var impl = new LDEV1529.PureImplChild();
+				expect( impl.sameAsCaller( impl ) ).toBeTrue();
+			} );
+
+			it( title="this-scoped interface and CFML-only calls keep working", body=function( currentSpec ) {
+				var impl = new LDEV1529.IdentChild();
+				expect( impl.callIfSecret() ).toBe( "s3cret" );
+				expect( impl.callHelper() ).toBe( "helper-ok" );
+			} );
+
+			it( title="public and protected surface from outside", body=function( currentSpec ) {
+				var acc = new LDEV1529.AccessChild( "tok" );
+				expect( acc.publicMethod() ).toBe( "pub:tok" );
+				expect( acc.protectedMethod() ).toBe( "prot:tok" );
+			} );
+
+			it( title="super and this protected from CFML", body=function( currentSpec ) {
+				var acc = new LDEV1529.AccessChild( "tok" );
+			expect( acc.callThisProt() ).toBe( "prot:tok" );
+			var msg = "";
+			try {
+				acc.callSuperProt();
+			}
+			catch ( any e ) {
+				msg = e.message;
+			}
+			expect( findNoCase( "super", msg ) > 0 ).toBeTrue();
+			expect( findNoCase( "AccessBase", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="package-private does not surface", body=function( currentSpec ) {
+				var acc = new LDEV1529.AccessChild( "tok" );
+				var msg = "";
+				try {
+					acc.packageMethod();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "packageMethod", msg ) > 0 ).toBeTrue();
+				expect( findNoCase( "IllegalAccess", msg ) ).toBe( 0 );
+			} );
+
+
+
+		} );
 	}
 
 }

@@ -31,9 +31,21 @@ public final class JavaSuperUtil {
 	private static final int MAX_SCORE = 100;
 
 	public static Object call(PageContext pc, Component inner, Object proxy, Key name, Object[] args, int access) throws PageException {
-		Class<?> base = proxy.getClass().getSuperclass();
-		Method m = base == null || base == Object.class ? null : resolve(base, name.getString(), args);
+		Method m = findBaseMethod(proxy, name.getString(), args);
 		if (m == null) return inner.call(pc, access, name, args);
+		return invokeBaseMethod(m, proxy, args);
+	}
+
+	/**
+	 * The base method serving this call, or null when the java base cannot: the component's own
+	 * handling (onMissingMethod, then the function error) sees the name instead.
+	 */
+	public static Method findBaseMethod(Object proxy, String name, Object[] args) {
+		Class<?> base = proxy.getClass().getSuperclass();
+		return base == null || base == Object.class || args == null ? null : resolve(base, name, args);
+	}
+
+	public static Object invokeBaseMethod(Method m, Object proxy, Object[] args) throws PageException {
 		try {
 			return m.invoke(proxy, convert(m.getParameterTypes(), m.isVarArgs(), args));
 		}
@@ -62,12 +74,19 @@ public final class JavaSuperUtil {
 		final String fname = name;
 		final Object[] fargs = args;
 		List<Method> candidates = new ArrayList<Method>();
-		for (Method m: base.getMethods()) {
-			if (Modifier.isStatic(m.getModifiers())) continue;
-			if (!m.getName().equalsIgnoreCase(name)) continue;
-			if (isObjectGuard(m)) continue;
-			if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
-			candidates.add(m);
+		// subclass view: public + protected up the hierarchy — getMethods() is public-only and
+		// hides protected, which the generated proxy (a subclass) may legally invoke
+		for (Class<?> c = base; c != null && c != Object.class; c = c.getSuperclass()) {
+			for (Method m: c.getDeclaredMethods()) {
+				int mod = m.getModifiers();
+				if (Modifier.isStatic(mod)) continue;
+				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
+				if (!m.getName().equalsIgnoreCase(name)) continue;
+				if (isObjectGuard(m)) continue;
+				if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+				if (!Modifier.isPublic(mod)) m.setAccessible(true);
+				candidates.add(m);
+			}
 		}
 		if (candidates.isEmpty()) return null;
 		Collections.sort(candidates, new Comparator<Method>() {
