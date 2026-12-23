@@ -48,6 +48,18 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( t.getName() ).toBe( "worker" );
 			} );
 
+			it( title="a varargs-only super ctor fails with a clear error", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.VarArgsChild( "a", "b" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "varargs", msg ) > 0 ).toBeTrue();
+			} );
+
+
 			it( title="createObject component path returns the wrapper too", body=function( currentSpec ) {
 				var arr = createObject( "component", "LDEV1529.ArrayListChild" );
 				arr.add( "one" );

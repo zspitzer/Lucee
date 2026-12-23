@@ -269,18 +269,28 @@ public final class JavaSuperUtil {
 	 * Super-ctor passthrough: the generated proxy ctor asks which base constructor fits these args —
 	 * same arity, best score (instance-fits, castable), then most specific, then signature order.
 	 * Returns the selection (index into superCtorCandidates() + converted args copy) or null when
-	 * nothing fits.
+	 * nothing fits. A varargs-only match throws instead — the generated ctor branch chain does not
+	 * build the varargs array yet.
 	 */
 	public static SuperCtor selectSuperCtor(Class<?> base, Object[] args) throws PageException {
 		Constructor<?>[] ctors = superCtorCandidates(base);
 		final Object[] fargs = args;
 		List<Constructor<?>> candidates = new ArrayList<Constructor<?>>();
+		boolean varargsFits = false;
 		for (Constructor<?> c: ctors) {
-			if (c.isVarArgs()) continue;
+			if (c.isVarArgs()) {
+				if (score(c.getParameterTypes(), true, args) < MAX_SCORE) varargsFits = true;
+				continue;
+			}
 			if (score(c.getParameterTypes(), false, args) >= MAX_SCORE) continue;
 			candidates.add(c);
 		}
-		if (candidates.isEmpty()) return null;
+		if (candidates.isEmpty()) {
+			if (varargsFits) {
+				throw new ApplicationException("component extends=[" + base.getName() + "]: a constructor matching " + args.length + " argument(s) is varargs, which is not supported yet");
+			}
+			return null;
+		}
 		Collections.sort(candidates, new Comparator<Constructor<?>>() {
 			public int compare(Constructor<?> a, Constructor<?> b) {
 				int sa = score(a.getParameterTypes(), false, fargs);
