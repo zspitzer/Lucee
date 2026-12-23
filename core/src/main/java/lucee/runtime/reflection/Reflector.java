@@ -46,6 +46,8 @@ import lucee.commons.lang.ExceptionUtil;
 import lucee.commons.lang.StringUtil;
 import lucee.commons.lang.types.RefInteger;
 import lucee.runtime.Component;
+import lucee.runtime.ComponentImpl;
+import lucee.runtime.java.ComponentProxy;
 import lucee.runtime.JF;
 import lucee.runtime.PageContext;
 import lucee.runtime.engine.ThreadLocalPageContext;
@@ -529,11 +531,50 @@ public final class Reflector {
 	private static Object componentToClass(PageContext pc, RefInteger rating, Component src, Class trgClass, Class... interfaces) throws PageException {
 		if (pc == null) throw new ApplicationException("cannot convert component [" + (src == null ? "" : src.getName())
 				+ "] to a Java class, because there is no PageContext available for the current thread");
+		Component inner = src instanceof ComponentProxy ? ((ComponentProxy) src).getComponent() : src;
+		boolean fits = trgClass == null || trgClass.isInstance(src);
+		if ((src instanceof ComponentProxy || trgClass != null) && fits && allInterfaces(interfaces, src)) return src;
+		if (inner instanceof ComponentImpl) {
+			Object cached = ((ComponentImpl) inner).getJavaProxy();
+			if (cached instanceof Component && (trgClass == null || trgClass.isInstance(cached)) && allInterfaces(interfaces, cached)) return cached;
+		}
 		try {
-			JavaAnnotation ja = getJavaAnnotation(pc, trgClass != null ? trgClass.getClassLoader() : SystemUtil.getCoreClassLoader(), src);
+			JavaAnnotation ja = getJavaAnnotation(pc, trgClass != null ? trgClass.getClassLoader() : SystemUtil.getCoreClassLoader(), inner);
 			Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
-		if (_extends == null && src instanceof lucee.runtime.ComponentImpl) _extends = ((lucee.runtime.ComponentImpl) src).getJavaSuperClass();
-			return JavaProxyFactory.createProxy(pc, src, _extends, merge(extractImplements(pc, src, ja, trgClass, rating), interfaces));
+			if (_extends == null && inner instanceof ComponentImpl) _extends = ((ComponentImpl) inner).getJavaSuperClass();
+			Object proxy = JavaProxyFactory.createProxy(pc, inner, _extends, merge(extractImplements(pc, inner, ja, trgClass, rating), interfaces));
+			if (proxy instanceof Component && inner instanceof ComponentImpl && ((ComponentImpl) inner).getJavaProxy() == null) ((ComponentImpl) inner).setJavaProxy(proxy);
+			return proxy;
+		}
+		catch (Exception e) {
+			throw Caster.toPageException(e);
+		}
+	}
+
+	private static boolean allInterfaces(Class<?>[] interfaces, Object obj) {
+		if (interfaces == null) return true;
+		for (Class<?> i: interfaces) {
+			if (!i.isInstance(obj)) return false;
+		}
+		return true;
+	}
+
+	public static Object toJavaProxy(PageContext pc, Component src, Object[] args) throws PageException {
+		if (pc == null) throw new ApplicationException("cannot convert component [" + (src == null ? "" : src.getName())
+				+ "] to a Java class, because there is no PageContext available for the current thread");
+		Component inner = src instanceof ComponentProxy ? ((ComponentProxy) src).getComponent() : src;
+		Class<?> javaSuper = inner instanceof ComponentImpl ? ((ComponentImpl) inner).getJavaSuperClass() : null;
+		if (javaSuper == null) return src;
+		Object cached = inner instanceof ComponentImpl ? ((ComponentImpl) inner).getJavaProxy() : null;
+		if (cached instanceof Component && javaSuper.isInstance(cached)) return cached;
+		try {
+			JavaAnnotation ja = getJavaAnnotation(pc, SystemUtil.getCoreClassLoader(), inner);
+			Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
+			if (_extends == null && inner instanceof ComponentImpl) _extends = ((ComponentImpl) inner).getJavaSuperClass();
+			Class<?>[] interfaces = merge(new Class<?>[] { Component.class }, extractImplements(pc, inner, ja, null, null));
+			Object proxy = JavaProxyFactory.createProxy(pc, inner, _extends, interfaces, args);
+			if (inner instanceof ComponentImpl) ((ComponentImpl) inner).setJavaProxy(proxy);
+			return proxy;
 		}
 		catch (Exception e) {
 			throw Caster.toPageException(e);

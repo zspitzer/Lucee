@@ -1,7 +1,9 @@
 package lucee.runtime.java;
 
-import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,15 +11,16 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
-import lucee.runtime.exp.ApplicationException;
-import java.lang.reflect.Method;
-
+import lucee.commons.lang.ExceptionUtil;
 import lucee.runtime.Component;
+import lucee.runtime.ComponentImpl;
 import lucee.runtime.PageContext;
+import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.op.Caster;
+import lucee.runtime.op.Decision;
 import lucee.runtime.type.Collection.Key;
-import lucee.runtime.ComponentImpl;
+import lucee.runtime.type.KeyImpl;
 
 /**
  * Dispatch helper for components that extend a java class (extends="java:X"). The generated proxy's
@@ -25,116 +28,276 @@ import lucee.runtime.ComponentImpl;
  */
 public final class JavaSuperUtil {
 
+	private static final int MAX_SCORE = 100;
+
 	public static Object call(PageContext pc, Component inner, Object proxy, Key name, Object[] args, int access) throws PageException {
 		Class<?> base = proxy.getClass().getSuperclass();
 		Method m = base == null || base == Object.class ? null : resolve(base, name.getString(), args);
 		if (m == null) return inner.call(pc, access, name, args);
 		try {
-			return m.invoke(proxy, convert(m.getParameterTypes(), args));
+			return m.invoke(proxy, convert(m.getParameterTypes(), m.isVarArgs(), args));
 		}
 		catch (InvocationTargetException e) {
-			throw Caster.toPageException(e.getTargetException());
+			Throwable target = e.getTargetException();
+			ExceptionUtil.rethrowIfNecessary(target);
+			throw Caster.toPageException(target);
 		}
 		catch (IllegalAccessException e) {
+			throw Caster.toPageException(e);
+		}
+		catch (IllegalArgumentException e) {
 			throw Caster.toPageException(e);
 		}
 	}
 
 	public static Object call(PageContext pc, Component inner, Object proxy, String name, Object[] args) throws PageException {
-		return call(pc, inner, proxy, lucee.runtime.type.KeyImpl.getInstance(name), args, ComponentImpl.ACCESS_PUBLIC);
+		return call(pc, inner, proxy, KeyImpl.getInstance(name), args, ComponentImpl.ACCESS_PUBLIC);
 	}
-
 
 	public static Object call(PageContext pc, Component inner, Object proxy, Key name, Object[] args) throws PageException {
 		return call(pc, inner, proxy, name, args, ComponentImpl.ACCESS_PUBLIC);
 	}
 
-
-	private static Method resolve(Class<?> base, String name, Object[] args) throws PageException {
-		Method best = null;
-		int bestScore = 3;
+	private static Method resolve(Class<?> base, String name, Object[] args) {
+		final String fname = name;
+		final Object[] fargs = args;
+		List<Method> candidates = new ArrayList<Method>();
 		for (Method m: base.getMethods()) {
-			if (!m.getName().equals(name) || m.isVarArgs()) continue;
-			Class<?>[] pts = m.getParameterTypes();
-			if (pts.length != args.length) continue;
-			int score = score(pts, args);
-			if (score < bestScore) {
-				bestScore = score;
-				best = m;
-				if (score == 0) break;
-			}
+			if (Modifier.isStatic(m.getModifiers())) continue;
+			if (!m.getName().equalsIgnoreCase(name)) continue;
+			if (isObjectGuard(m)) continue;
+			if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+			candidates.add(m);
 		}
-		return best;
+		if (candidates.isEmpty()) return null;
+		Collections.sort(candidates, new Comparator<Method>() {
+			public int compare(Method a, Method b) {
+				int sa = score(a.getParameterTypes(), a.isVarArgs(), fargs);
+				int sb = score(b.getParameterTypes(), b.isVarArgs(), fargs);
+				if (sa != sb) return sa - sb;
+				int sp = compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
+				if (sp != 0) return sp;
+				boolean ea = a.getName().equals(fname);
+				boolean eb = b.getName().equals(fname);
+				if (ea != eb) return ea ? -1 : 1;
+				// varargs after fixed-arity on a tie
+				if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
+				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+			}
+		});
+		return candidates.get(0);
 	}
 
-	private static int score(Class<?>[] pts, Object[] args) throws PageException {
-		int score = 0;
-		for (int i = 0; i < pts.length; i++) {
-			if (args[i] == null) {
-				if (pts[i].isPrimitive()) return 9;
-				continue;
-			}
-			if (pts[i].isInstance(args[i])) continue;
-			if (castable(pts[i], args[i])) score = 1;
-			else return 9;
-		}
-		return score;
+	private static boolean isObjectGuard(Method m) {
+		if (m.getDeclaringClass() != Object.class) return false;
+		String n = m.getName();
+		return "wait".equals(n) || "notify".equals(n) || "notifyAll".equals(n) || "finalize".equals(n) || "clone".equals(n);
 	}
 
-	private static boolean castable(Class<?> t, Object a) throws PageException {
-		if (t == String.class || t == boolean.class || t == Boolean.class) return true;
-		if (t == int.class || t == Integer.class || t == long.class || t == Long.class || t == double.class || t == Double.class) return Caster.toDouble(a) != null;
+	private static int compareSpecificity(Class<?>[] a, Class<?>[] b) {
+		int res = 0;
+		int len = Math.min(a.length, b.length);
+		for (int i = 0; i < len; i++) {
+			if (a[i] == b[i]) continue;
+			if (b[i].isAssignableFrom(a[i])) {
+				if (res == 0) res = -1;
+			}
+			else if (a[i].isAssignableFrom(b[i])) {
+				if (res == 0) res = 1;
+			}
+		}
+		return res;
+	}
+
+	private static int score(Class<?>[] pts, boolean varargs, Object[] args) {
+		if (!varargs) {
+			if (pts.length != args.length) return MAX_SCORE;
+			int s = 0;
+			for (int i = 0; i < pts.length; i++) {
+				int ps = scoreParam(pts[i], args[i]);
+				if (ps >= MAX_SCORE) return MAX_SCORE;
+				if (ps > s) s = ps;
+			}
+			return s;
+		}
+		int fixed = pts.length - 1;
+		if (fixed < 0 || args.length < fixed) return MAX_SCORE;
+		// direct array argument
+		if (args.length == pts.length && isArrayCompatible(pts[fixed], args[fixed])) {
+			int s = 0;
+			for (int i = 0; i < pts.length; i++) {
+				int ps = scoreParam(pts[i], args[i]);
+				if (ps >= MAX_SCORE) return MAX_SCORE;
+				if (ps > s) s = ps;
+			}
+			return s;
+		}
+		int s = 0;
+		for (int i = 0; i < fixed; i++) {
+			int ps = scoreParam(pts[i], args[i]);
+			if (ps >= MAX_SCORE) return MAX_SCORE;
+			if (ps > s) s = ps;
+		}
+		Class<?> comp = pts[fixed].getComponentType();
+		if (comp == null) return MAX_SCORE;
+		for (int i = fixed; i < args.length; i++) {
+			int ps = scoreParam(comp, args[i]);
+			if (ps >= MAX_SCORE) return MAX_SCORE;
+			if (ps > s) s = ps;
+		}
+		return s + 1; // prefer fixed-arity over varargs when both fit
+	}
+
+	private static int scoreParam(Class<?> t, Object a) {
+		if (a == null) return t.isPrimitive() ? MAX_SCORE : 0;
+		if (t.isInstance(a)) return 0;
+		if (t.isArray() && Decision.isArray(a)) return 1;
+		if (castable(t, a)) return 1;
+		return MAX_SCORE;
+	}
+
+	private static boolean isArrayCompatible(Class<?> t, Object a) {
+		if (t.isInstance(a)) return true;
+		return t.isArray() && Decision.isArray(a);
+	}
+
+	private static boolean castable(Class<?> t, Object a) {
+		if (a == null) return false;
+		if (t == String.class) return a instanceof String || Decision.isSimpleValue(a);
+		if (t == boolean.class || t == Boolean.class) return true;
+		if (t == char.class || t == Character.class) {
+			if (a instanceof Character) return true;
+			return a instanceof String && ((String) a).length() == 1;
+		}
+		if (t == byte.class || t == Byte.class || t == short.class || t == Short.class || t == int.class || t == Integer.class || t == long.class || t == Long.class
+				|| t == float.class || t == Float.class || t == double.class || t == Double.class) return isNumber(a);
 		return false;
 	}
 
-	private static Object[] convert(Class<?>[] pts, Object[] args) throws PageException {
-		Object[] out = new Object[pts.length];
-		for (int i = 0; i < pts.length; i++) {
-			Class<?> t = pts[i];
-			if (t == String.class) out[i] = Caster.toString(args[i]);
-			else if (t == boolean.class || t == Boolean.class) out[i] = Caster.toBooleanValue(args[i], false);
-			else if (t == int.class || t == Integer.class) out[i] = Caster.toIntValue(args[i], 0);
-			else if (t == long.class || t == Long.class) out[i] = Caster.toLongValue(args[i], 0L);
-			else if (t == double.class || t == Double.class) out[i] = Caster.toDouble(args[i], 0d);
-			else out[i] = args[i];
+	private static boolean isNumber(Object a) {
+		if (a instanceof Number) return true;
+		if (a instanceof Boolean) return false;
+		try {
+			return Caster.toDouble(a) != null;
 		}
+		catch (Throwable t) {
+			return false;
+		}
+	}
+
+	private static Object[] convert(Class<?>[] pts, boolean varargs, Object[] args) throws PageException {
+		if (!varargs) {
+			Object[] out = new Object[pts.length];
+			for (int i = 0; i < pts.length; i++)
+				out[i] = convertParam(pts[i], args[i]);
+			return out;
+		}
+		int fixed = pts.length - 1;
+		if (args.length == pts.length && isArrayCompatible(pts[fixed], args[fixed])) {
+			Object[] out = new Object[pts.length];
+			for (int i = 0; i < pts.length; i++)
+				out[i] = convertParam(pts[i], args[i]);
+			return out;
+		}
+		Object[] out = new Object[pts.length];
+		for (int i = 0; i < fixed; i++)
+			out[i] = convertParam(pts[i], args[i]);
+		Class<?> comp = pts[fixed].getComponentType();
+		int len = args.length - fixed;
+		Object arr = comp == null ? null : Array.newInstance(comp, len);
+		if (arr != null) {
+			for (int i = 0; i < len; i++)
+				Array.set(arr, i, convertParam(comp, args[fixed + i]));
+		}
+		out[fixed] = arr;
+		return out;
+	}
+
+	private static Object convertParam(Class<?> t, Object a) throws PageException {
+		if (a == null) return null;
+		if (t.isInstance(a)) return a;
+		if (t == String.class) return Caster.toString(a);
+		if (t == boolean.class || t == Boolean.class) return Caster.toBooleanValue(a, false);
+		if (t == char.class || t == Character.class) {
+			String s = Caster.toString(a, null);
+			if (s != null && s.length() == 1) return Character.valueOf(s.charAt(0));
+			throw new ApplicationException("cannot convert [" + Caster.toString(a, null) + "] to char");
+		}
+		if (t == byte.class || t == Byte.class) return Byte.valueOf((byte) Caster.toIntValue(a, 0));
+		if (t == short.class || t == Short.class) return Short.valueOf((short) Caster.toIntValue(a, 0));
+		if (t == int.class || t == Integer.class) return Integer.valueOf(Caster.toIntValue(a, 0));
+		if (t == long.class || t == Long.class) return Long.valueOf(Caster.toLongValue(a, 0L));
+		if (t == float.class || t == Float.class) return Caster.toFloat(Caster.toDouble(a, 0d));
+		if (t == double.class || t == Double.class) return Double.valueOf(Caster.toDouble(a, 0d));
+		if (t.isArray()) return toNativeArray(t, a);
+		return a;
+	}
+
+
+	private static Object toNativeArray(Class<?> t, Object a) throws PageException {
+		if (t.isInstance(a)) return a;
+		if (!Decision.isArray(a)) return a;
+		lucee.runtime.type.Array src = Caster.toArray(a);
+		int len = src.size();
+		Class<?> comp = t.getComponentType();
+		Object out = Array.newInstance(comp, len);
+		for (int i = 0; i < len; i++)
+			Array.set(out, i, convertParam(comp, src.get(i + 1, null)));
 		return out;
 	}
 
 	/**
-	 * Super-ctor passthrough: the generated proxy ctor asks which base constructor fits these
-	 * args — same arity, best score (the house best-guess: instance-fits, castable, never
-	 * ambiguous-fail), deterministic tie-break by parameter type names. Casts args in place for
-	 * the chosen ctor so the generated branch can CHECKCAST safely. Returns the index into
-	 * superCtorCandidates(), or -1 when nothing fits.
+	 * Super-ctor passthrough: the generated proxy ctor asks which base constructor fits these args —
+	 * same arity, best score (instance-fits, castable), then most specific, then signature order.
+	 * Returns the selection (index into superCtorCandidates() + converted args copy) or null when
+	 * nothing fits.
 	 */
-	public static int selectSuperCtor(Class<?> base, Object[] args) throws PageException {
+	public static SuperCtor selectSuperCtor(Class<?> base, Object[] args) throws PageException {
 		Constructor<?>[] ctors = superCtorCandidates(base);
-		int best = -1;
-		int bestScore = 3;
-		for (int i = 0; i < ctors.length; i++) {
-			Constructor<?> c = ctors[i];
+		final Object[] fargs = args;
+		List<Constructor<?>> candidates = new ArrayList<Constructor<?>>();
+		for (Constructor<?> c: ctors) {
 			if (c.isVarArgs()) continue;
-			Class<?>[] pts = c.getParameterTypes();
-			if (pts.length != args.length) continue;
-			int score = score(pts, args);
-			if (score < bestScore) {
-				bestScore = score;
-				best = i;
-				if (score == 0) break;
+			if (score(c.getParameterTypes(), false, args) >= MAX_SCORE) continue;
+			candidates.add(c);
+		}
+		if (candidates.isEmpty()) return null;
+		Collections.sort(candidates, new Comparator<Constructor<?>>() {
+			public int compare(Constructor<?> a, Constructor<?> b) {
+				int sa = score(a.getParameterTypes(), false, fargs);
+				int sb = score(b.getParameterTypes(), false, fargs);
+				if (sa != sb) return sa - sb;
+				int sp = compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
+				if (sp != 0) return sp;
+				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+			}
+		});
+		Constructor<?> best = candidates.get(0);
+		int index = -1;
+		for (int i = 0; i < ctors.length; i++) {
+			if (ctors[i].equals(best)) {
+				index = i;
+				break;
 			}
 		}
-		if (best >= 0) {
-			Object[] cast = convert(ctors[best].getParameterTypes(), args);
-			System.arraycopy(cast, 0, args, 0, cast.length);
+		if (index < 0) return null;
+		return new SuperCtor(index, convert(best.getParameterTypes(), false, args));
+	}
+
+	public static final class SuperCtor {
+		public final int index;
+		public final Object[] args;
+
+		SuperCtor(int index, Object[] args) {
+			this.index = index;
+			this.args = args;
 		}
-		return best;
 	}
 
 	/**
-	 * Candidate super constructors in a deterministic order: public/protected (a subclass proxy
-	 * may legally call them), sorted by arity then parameter type names — the generated branch
-	 * chain and selectSuperCtor() must agree on indices.
+	 * Candidate super constructors in a deterministic order: public/protected (a subclass proxy may
+	 * legally call them), sorted by arity then parameter type names — the generated branch chain and
+	 * selectSuperCtor() must agree on indices.
 	 */
 	public static Constructor<?>[] superCtorCandidates(Class<?> base) {
 		Constructor<?>[] all = base.getDeclaredConstructors();
@@ -158,6 +321,4 @@ public final class JavaSuperUtil {
 	public static PageException noSuperCtorError(Class<?> base, int arity) {
 		return new ApplicationException("component extends=[" + base.getName() + "]: no public or protected constructor matching " + arity + " argument(s)");
 	}
-
-
 }

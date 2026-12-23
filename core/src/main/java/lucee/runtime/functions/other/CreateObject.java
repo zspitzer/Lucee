@@ -23,6 +23,7 @@ package lucee.runtime.functions.other;
 
 import lucee.commons.lang.StringUtil;
 import lucee.runtime.Component;
+import lucee.runtime.ComponentImpl;
 import lucee.runtime.PageContext;
 import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.ExpressionException;
@@ -37,6 +38,7 @@ import lucee.runtime.net.http.HTTPClient;
 import lucee.runtime.net.proxy.ProxyData;
 import lucee.runtime.net.proxy.ProxyDataImpl;
 import lucee.runtime.op.Caster;
+import lucee.runtime.reflection.Reflector;
 import lucee.runtime.security.SecurityManager;
 import lucee.runtime.type.Struct;
 
@@ -188,7 +190,12 @@ public final class CreateObject extends BIF {
 	}
 
 	public static Component doComponent(PageContext pc, String className) throws PageException {
-		return pc.loadComponent(className);
+		Component c = pc.loadComponent(className);
+		if (c instanceof ComponentImpl && ((ComponentImpl) c).getJavaSuperClass() != null) {
+			Object wrapped = Reflector.toJavaProxy(pc, c, new Object[0]);
+			if (wrapped instanceof Component) return (Component) wrapped;
+		}
+		return c;
 	}
 
 	public static Object doWebService(PageContext pc, String wsdlUrl) throws PageException {

@@ -25,6 +25,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -58,6 +61,8 @@ import lucee.runtime.PageContextImpl;
 import lucee.runtime.config.ConfigWeb;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.java.JavaProxy;
+import lucee.runtime.java.ComponentProxy;
+
 import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.op.Caster;
 import lucee.runtime.op.JavaProxyUtilImpl;
@@ -74,7 +79,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 5;
+	private static final int VERSION = 6;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -267,7 +272,8 @@ public final class JavaProxyFactory {
 		return createProxy(pc, cfc, extendz, interfaces, new Object[0]);
 	}
 
-	public static Object createProxy(PageContext pc, final Component cfc, Class extendz, Class[] interfaces, Object[] args) throws PageException, IOException {
+	public static Object createProxy(PageContext pc, Component cfc, Class extendz, Class[] interfaces, Object[] args) throws PageException, IOException {
+		if (cfc instanceof ComponentProxy) cfc = ((ComponentProxy) cfc).getComponent();
 		PageContextImpl pci = (PageContextImpl) pc;
 		DirectoryProvider dp;
 		ClassLoader cl = getRPCClassLoaderFromClasses(pc, extendz, interfaces);
@@ -298,9 +304,12 @@ public final class JavaProxyFactory {
 		// selection happens here (Java side): the generated ctor can't reference `this` or LDC
 		// a Class constant before super() — it receives the chosen index as a plain int parameter
 		int sel = 0;
+		Object[] superArgs = args;
 		if (extendz != Object.class) {
-			sel = JavaSuperUtil.selectSuperCtor(extendz, args);
-			if (sel < 0) throw Caster.toPageException(JavaSuperUtil.noSuperCtorError(extendz, args.length));
+			JavaSuperUtil.SuperCtor selected = JavaSuperUtil.selectSuperCtor(extendz, args);
+			if (selected == null) throw Caster.toPageException(JavaSuperUtil.noSuperCtorError(extendz, args.length));
+			sel = selected.index;
+			superArgs = selected.args;
 		}
 
 
@@ -319,10 +328,12 @@ public final class JavaProxyFactory {
 		String[] strInterfaces;
 		{
 			Type[] typeInterfaces = ASMUtil.toTypes(interfaces);
-			strInterfaces = new String[typeInterfaces.length];
+			Type cp = Type.getType(ComponentProxy.class);
+			strInterfaces = new String[typeInterfaces.length + 1];
 			for (int i = 0; i < typeInterfaces.length; i++) {
 				strInterfaces[i] = typeInterfaces[i].getInternalName();
 			}
+			strInterfaces[typeInterfaces.length] = cp.getInternalName();
 		}
 
 		String className = createClassName("cfc", cfc, dp.getDirectory(), extendz, interfaces);
@@ -331,7 +342,7 @@ public final class JavaProxyFactory {
 		if (classFile.exists()) {
 			// we already have it in store
 			try {
-				Object obj = newInstance(cl, className, pc.getConfig(), cfc, args, sel);
+				Object obj = newInstance(cl, className, pc.getConfig(), cfc, superArgs, sel);
 				if (obj != null) return obj;
 			}
 			catch (Throwable t) {
@@ -352,6 +363,16 @@ public final class JavaProxyFactory {
 				_fv = cw.visitField(Opcodes.ACC_PRIVATE, "config", CONFIG_WEB_NAME, null, null);
 				_fv.visitEnd();
 
+
+				// ComponentProxy.getComponent(): unwrap back to the inner component
+				{
+					org.objectweb.asm.commons.Method gm = new org.objectweb.asm.commons.Method("getComponent", Type.getType(Component.class), new Type[0]);
+					GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC, gm, null, null, cw);
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.returnValue();
+					adapter.endMethod();
+				}
 				// Descriptor for local variables
 				String descriptor = 'L' + classPath + ';';
 
@@ -546,13 +567,14 @@ public final class JavaProxyFactory {
 				// create methods
 				Set<Class> cDone = new HashSet<Class>();
 				Map<String, Class> mDone = new HashMap<String, Class>();
-				// cfml-first: bridge the CFC's own members before the interface delegates, so a
-				// CFC function named after a Component method (getName etc.) wins — the direct
-				// path's own mDone dedup then skips what is already bridged
-				createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
+				boolean javaSuper = cfc instanceof ComponentImpl && ((ComponentImpl) cfc).getJavaSuperClass() != null;
+				// cfml-first only for java-extends wrappers: bridge the CFC's own members before the
+				// interface delegates so a CFC function named after a base/Component method wins
+				if (javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
 				for (int i = 0; i < interfaces.length; i++) {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
+				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath);
 				// }
 				cw.visitEnd();
 
@@ -564,7 +586,7 @@ public final class JavaProxyFactory {
 					IOUtil.copy(new ByteArrayInputStream(barr), classFile, true);
 
 					Class<?> clazz = ((ExtendableClassLoader) cl).loadClass(className, barr);
-					return newInstance(clazz, pc.getConfig(), cfc, args, sel);
+					return newInstance(clazz, pc.getConfig(), cfc, superArgs, sel);
 				}
 				catch (Exception e) {
 					throw Caster.toPageException(e);
@@ -572,7 +594,7 @@ public final class JavaProxyFactory {
 			}
 
 			try {
-				return newInstance(cl, className, pc.getConfig(), cfc, args, sel);
+				return newInstance(cl, className, pc.getConfig(), cfc, superArgs, sel);
 			}
 			catch (Exception e) {
 				throw Caster.toPageException(e);
@@ -673,61 +695,87 @@ public final class JavaProxyFactory {
 	}
 
 
+	private static Class<?> getJavaSuper(Component cfc) {
+		Component c = cfc instanceof ComponentProxy ? ((ComponentProxy) cfc).getComponent() : cfc;
+		return c instanceof ComponentImpl ? ((ComponentImpl) c).getJavaSuperClass() : null;
+	}
+
+	private static List<Method> getBaseMethods(Class<?> base) {
+		List<Method> list = new ArrayList<Method>();
+		Class<?> clazz = base;
+		while (clazz != null && clazz != Object.class) {
+			for (Method m: clazz.getDeclaredMethods()) {
+				int mod = m.getModifiers();
+				if (Modifier.isStatic(mod)) continue;
+				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
+				boolean dup = false;
+				for (Method x: list) {
+					if (x.getName().equals(m.getName()) && Arrays.equals(x.getParameterTypes(), m.getParameterTypes())) {
+						dup = true;
+						break;
+					}
+				}
+				if (!dup) list.add(m);
+			}
+			clazz = clazz.getSuperclass();
+		}
+		return list;
+	}
+
 	private static boolean providesJavaSuper(Component cfc, String name, Class<?>[] pts) {
-		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
+		Class<?> base = getJavaSuper(cfc);
 		if (base == null) return false;
-		for (java.lang.reflect.Method m: base.getMethods()) {
-			if (!m.getName().equals(name) || !Arrays.equals(m.getParameterTypes(), pts) || Modifier.isAbstract(m.getModifiers())) continue;
+		for (Method m: getBaseMethods(base)) {
+			if (!m.getName().equals(name) || !Arrays.equals(m.getParameterTypes(), pts)) continue;
+			if (Modifier.isAbstract(m.getModifiers())) continue;
 			return true;
 		}
 		return false;
 	}
-	private static java.lang.reflect.Method findBaseOverride(Component cfc, String name, int arity) {
-		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
-		if (base == null) return null;
-		for (java.lang.reflect.Method m: base.getMethods()) {
-			if (Modifier.isStatic(m.getModifiers())) continue;
-			if (m.getName().equals(name) && m.getParameterTypes().length == arity) return m;
-		}
-		return null;
-	}
 
-	/**
-	 * True when the java base has a FINAL method of the same name+arity — a generated delegate
-	 * would collide with it (VerifyError "overrides final"): Component.getName() vs Thread.getName().
-	 * The inherited final method also satisfies the interface contract when signatures match.
-	 */
-	private static boolean finalBaseMethod(Component cfc, String name, int arity) {
-		Class<?> base = ((ComponentImpl) cfc).getJavaSuperClass();
+	private static boolean finalBaseMethod(Component cfc, String name, Class<?>[] pts) {
+		Class<?> base = getJavaSuper(cfc);
 		if (base == null) return false;
-		for (java.lang.reflect.Method m: base.getMethods()) {
-			if (Modifier.isStatic(m.getModifiers())) continue;
-			if (m.getName().equals(name) && m.getParameterTypes().length == arity && Modifier.isFinal(m.getModifiers())) return true;
+		for (Method m: getBaseMethods(base)) {
+			if (!Modifier.isFinal(m.getModifiers())) continue;
+			if (m.getName().equals(name) && Arrays.equals(m.getParameterTypes(), pts)) return true;
 		}
 		return false;
 	}
 
-
-
-
-	private static void _createMethodCfcDelegate(ClassWriter cw, SimpleMethod src, String className) throws IOException {
-		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
-		final Class<?> classRtn = src.getReturnClass(Object.class);
-		Type[] typeArgs = ASMUtil.toTypes(classArgs);
-		Type typeRtn = Type.getType(classRtn);
-		org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(src.getName(), typeRtn, typeArgs);
-		GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
-		Type componentImpl = Type.getType(ComponentImpl.class);
-		// ((ComponentImpl) this.cfc).name(args...) -- reproduce the component's own member behaviour
-		adapter.loadThis();
-		adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
-		adapter.checkCast(componentImpl);
-		for (int y = 0; y < typeArgs.length; y++) adapter.loadArg(y);
-		adapter.invokeVirtual(componentImpl, method);
-		if (classRtn.isPrimitive()) adapter.unbox(typeRtn);
-		adapter.returnValue();
-		adapter.endMethod();
+	private static Method findBaseOverride(Component cfc, final String name, int arity) {
+		Class<?> base = getJavaSuper(cfc);
+		if (base == null) return null;
+		List<Method> candidates = new ArrayList<Method>();
+		for (Method m: getBaseMethods(base)) {
+			if (m.getParameterTypes().length != arity) continue;
+			if (!m.getName().equalsIgnoreCase(name)) continue;
+			candidates.add(m);
+		}
+		if (candidates.isEmpty()) return null;
+		Collections.sort(candidates, new Comparator<Method>() {
+			public int compare(Method a, Method b) {
+				boolean ea = a.getName().equals(name);
+				boolean eb = b.getName().equals(name);
+				if (ea != eb) return ea ? -1 : 1;
+				boolean aa = Modifier.isAbstract(a.getModifiers());
+				boolean ab = Modifier.isAbstract(b.getModifiers());
+				if (aa != ab) return aa ? 1 : -1;
+				if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
+				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+			}
+		});
+		return candidates.get(0);
 	}
+
+	private static boolean isObjectMethod(String name) {
+		return "toString".equals(name) || "hashCode".equals(name) || "equals".equals(name) || "getClass".equals(name) || "clone".equals(name) || "finalize".equals(name) || "notify".equals(name)
+				|| "notifyAll".equals(name) || "wait".equals(name);
+	}
+
+
+
+
 
 
 	private static void _createProxy(ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, UDF udf, Class clazz, String className) throws IOException {
@@ -756,25 +804,22 @@ public final class JavaProxyFactory {
 		if (cDone.contains(cfc.getClass())) return;
 		cDone.add(cfc.getClass());
 
-		ComponentImpl cfci = (ComponentImpl) cfc;
+		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
 		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, cfci, ComponentImpl.ACCESS_PUBLIC);
 
 		if (methods != null) {
 			for (SimpleMethod m: methods) {
 				String nm = m.getName();
-				// java.lang.Object members: the proxy inherits natural behaviour from its java base
-				if ("toString".equals(nm) || "hashCode".equals(nm) || "equals".equals(nm) || "getClass".equals(nm) || "clone".equals(nm) || "finalize".equals(nm) || "notify".equals(nm) || "notifyAll".equals(nm) || "wait".equals(nm)) continue;
-				// cfml-first: a concrete base method the CFC explicitly defines is bridged with the base's
-				// exact signature — a delegate typed from the loose CFML function could never override it
+				// cfml-first: a base method the CFC explicitly defines is bridged with the base's
+				// exact signature — the loose CFML function signature can never override it
 				java.lang.reflect.Method baseOverride = findBaseOverride(cfc, nm, m.getParameterClasses().length);
 				if (baseOverride != null) {
-				// a final base method can't be overridden — a delegate would be a VerifyError
-				// at class load (Thread.getName()); the real java one is inherited
-				if (Modifier.isFinal(baseOverride.getModifiers())) continue;
+					// a final base method can't be overridden — a delegate would be a VerifyError
+					// at class load (Thread.getName()); the real java one is inherited
+					if (Modifier.isFinal(baseOverride.getModifiers())) continue;
 					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
 					continue;
 				}
-				if (providesJavaSuper(cfc, nm, m.getParameterClasses())) continue;
 				_createMethod(cw, mDone, m, className, TYPE_CFC);
 			}
 		}
@@ -796,24 +841,27 @@ public final class JavaProxyFactory {
 		}
 
 		Method[] methods = clazz.getMethods();
-		if (methods != null) for (int i = 0; i < methods.length; i++) {
-			if (clazz == Component.class) {
-			if ("call".equals(methods[i].getName())) {
-				Class<?>[] pts = methods[i].getParameterTypes();
-				_createMethodJavaSuper(cw, mDone, new SimpleMethodReflect(methods[i]), className, pts.length == 3 ? (pts[1] == String.class ? 1 : 2) : 0);
+		if (methods == null) return;
+		boolean protocol = clazz.isAssignableFrom(Component.class);
+		for (int i = 0; i < methods.length; i++) {
+			Method method = methods[i];
+			if (Modifier.isStatic(method.getModifiers())) continue;
+			String name = method.getName();
+			Class<?>[] pts = method.getParameterTypes();
+			if (protocol && "call".equals(name)) {
+				_createMethodJavaSuper(cw, mDone, new SimpleMethodReflect(method), className, pts.length == 3 ? (pts[1] == String.class ? 1 : 2) : 0);
+				continue;
 			}
-				else if (!finalBaseMethod(cfc, methods[i].getName(), methods[i].getParameterTypes().length)) _createMethodDirect(cw, mDone, new SimpleMethodReflect(methods[i]), className);
+			if (protocol) {
+				if (isObjectMethod(name)) continue;
+				// when the java base already provides the concrete signature, inherit the real java
+				// behaviour instead of shadowing it with a ComponentImpl delegate
+				if (providesJavaSuper(cfc, name, pts)) continue;
+				_createMethodDirect(cw, mDone, new SimpleMethodReflect(method), className);
+				continue;
 			}
-			else {
-				// final base methods can't be overridden — a generated delegate would be a
-				// VerifyError at class load (Thread.getName()); the real java one is inherited
-				if (Modifier.isFinal(methods[i].getModifiers())) continue;
-				// super-interface methods (Component extends Struct/Objects/CIObject → Collection.size() etc.):
-				// when the java base already provides the signature the proxy must inherit the real java
-				// behaviour — a CFML-call template would shadow it with a broken delegate.
-				if (providesJavaSuper(cfc, methods[i].getName(), methods[i].getParameterTypes())) continue;
-				_createMethod(cw, mDone, new SimpleMethodReflect(methods[i]), className, TYPE_CFC);
-			}
+			if (providesJavaSuper(cfc, name, pts)) continue;
+			_createMethod(cw, mDone, new SimpleMethodReflect(method), className, TYPE_CFC);
 		}
 	}
 
@@ -912,27 +960,6 @@ public final class JavaProxyFactory {
 		}
 		mDone.put(str, classRtn);
 
-		if (type == TYPE_CFC && "castToString".equals(src.getName())) {
-			_createMethodCfcDelegate(cw, src, className);
-			return;
-		}
-
-		// Component protocol overloads leaking out of ComponentImpl via getSimpleMethods must not get the
-		// "call the CFML function named after this method" template: the expression layer invokes these
-		// overloads directly and the java method name is not a cfml member.
-		if (type == TYPE_CFC && classArgs.length > 1 && classArgs[0] == PageContext.class) {
-			String mn = src.getName();
-			if ("call".equals(mn) && (classArgs[1] == String.class || classArgs[1] == lucee.runtime.type.Collection.Key.class)) {
-				mDone.remove(str); // the put above would trip _createMethodJavaSuper's own dedup
-
-				_createMethodJavaSuper(cw, mDone, src, className, classArgs.length == 3 ? (classArgs[1] == String.class ? 1 : 2) : 0);
-				return;
-			}
-			if ("get".equals(mn) || "set".equals(mn) || "castToString".equals(mn)) {
-				_createMethodCfcDelegate(cw, src, className);
-				return;
-			}
-		}
 
 
 		Type[] typeArgs = ASMUtil.toTypes(classArgs);

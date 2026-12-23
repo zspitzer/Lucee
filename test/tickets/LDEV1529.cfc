@@ -1,0 +1,78 @@
+component extends="org.lucee.cfml.test.LuceeTestCase" {
+
+	function run( testResults, testBox ) {
+		describe( "LDEV-1529 component extends java class", function() {
+
+			it( title="new returns a wrapper that is-a the java base", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild( spikeName="probe" );
+				expect( arr.getClass().getSuperclass().getName() ).toBe( "java.util.ArrayList" );
+				expect( isInstanceOf( arr, "java.util.ArrayList" ) ).toBeTrue();
+				expect( isInstanceOf( arr, "java.util.List" ) ).toBeTrue();
+			} );
+
+			it( title="java base methods dispatch from CFML", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				arr.add( "one" );
+				arr.add( "two" );
+				expect( arr.size() ).toBe( 2 );
+				expect( arr.get( 0 ) ).toBe( "one" );
+			} );
+
+			it( title="CFML methods and state live on the component side", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild( spikeName="probe" );
+				expect( arr.myMethod() ).toBe( "cfml-side:probe" );
+				expect( arr.callerMethod() ).toBe( "via:42:probe" );
+				arr.spikeName = "mutated";
+				expect( arr.spikeName ).toBe( "mutated" );
+			} );
+
+			it( title="named arguments reach CFML functions on the wrapper", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				expect( arr.cfmlOnly( n=4 ) ).toBe( 8 );
+			} );
+
+			it( title="component castable delegates to the inner component", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				expect( toString( arr ) ).toBe( "same" );
+			} );
+
+			it( title="constructor arguments reach the java super constructor", body=function( currentSpec ) {
+				var sdf = new LDEV1529.SDFChild( "yyyy-MM-dd" );
+				expect( sdf.toPattern() ).toBe( "yyyy-MM-dd" );
+				var t = new LDEV1529.ThreadChild( "worker" );
+				expect( t.getName() ).toBe( "worker" );
+			} );
+
+			it( title="no init: positional args still reach the super constructor", body=function( currentSpec ) {
+				var t = new LDEV1529.NoInitThread( "worker" );
+				expect( t.getName() ).toBe( "worker" );
+			} );
+
+			it( title="createObject component path returns the wrapper too", body=function( currentSpec ) {
+				var arr = createObject( "component", "LDEV1529.ArrayListChild" );
+				arr.add( "one" );
+				expect( arr.size() ).toBe( 1 );
+				expect( arr.getClass().getSuperclass().getName() ).toBe( "java.util.ArrayList" );
+			} );
+
+			it( title="implementsJava interfaces are on the wrapper", body=function( currentSpec ) {
+				var arr = new LDEV1529.ImplementsChild();
+				expect( isInstanceOf( arr, "java.util.RandomAccess" ) ).toBeTrue();
+				expect( isInstanceOf( arr, "java.util.ArrayList" ) ).toBeTrue();
+			} );
+
+			it( title="java interface as base fails with the implements hint", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.BadInterfaceChild();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "use the implements attribute", msg ) > 0 ).toBeTrue();
+			} );
+
+		} );
+	}
+
+}

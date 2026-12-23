@@ -43,7 +43,7 @@ import lucee.runtime.type.util.KeyConstants;
 import lucee.runtime.type.Collection.Key;
 import lucee.runtime.type.KeyImpl;
 import lucee.commons.lang.StringUtil;
-import lucee.transformer.bytecode.util.JavaProxyFactory;
+import lucee.runtime.reflection.Reflector;
 
 public final class _CreateComponent {
 
@@ -90,20 +90,27 @@ public final class _CreateComponent {
 		// FUTURE remove the
 		if (cfc != null && (cfc.hasInit() == ComponentUtil.HAS_INIT_FALSE
 				|| (cfc.hasInit() == ComponentUtil.HAS_INIT_UNDEFINED && !(cfc.get(pc, initKey, null) instanceof UDF)))) {
+			Object[] superArgs = EMPTY;
 			if (objArr.length > (hasType ? 2 : 1)) { // we have arguments passed in
 				Object arg1 = objArr[0];
 				if (arg1 instanceof FunctionValue) {
 					Struct args = Caster.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
 					EntityNew.setPropeties(pc, cfc, args, true);
 				}
-				else if (Decision.isStruct(arg1) && !Decision.isComponent(arg1) && objArr.length == (hasType ? 3 : 2)) { // we only do this in case there is only argument set,
-																															// otherwise we assume
-					// that this is simply a missuse of the new operator
+				else if (Decision.isStruct(arg1) && !Decision.isComponent(arg1) && objArr.length == (hasType ? 3 : 2)) {
 					Struct args = Caster.toStruct(arg1);
 					EntityNew.setPropeties(pc, cfc, args, true);
 				}
+				else if (cfc.getJavaSuperClass() != null) {
+					int len = objArr.length - (hasType ? 2 : 1);
+					superArgs = new Object[len];
+					for (int i = 0; i < len; i++) {
+						if (objArr[i] instanceof FunctionValue) throw new ExpressionException("invalid argument definition, when using named parameters to a function, every parameter must have a name.");
+						superArgs[i] = objArr[i];
+					}
+				}
 			}
-			return javaSuperWrap(pc, cfc, EMPTY);
+			return javaSuperWrap(pc, cfc, superArgs);
 		}
 
 		Object[] ctorArgs = EMPTY;
@@ -151,22 +158,16 @@ public final class _CreateComponent {
 		if (rtn == null && cfc != null) {
 			return javaSuperWrap(pc, cfc, ctorArgs);
 		}
-		return rtn == cfc ? javaSuperWrap(pc, cfc, ctorArgs) : rtn;
+		return cfc != null && rtn == cfc ? javaSuperWrap(pc, cfc, ctorArgs) : rtn;
 	}
 
 	/**
 	 * component extends="java:X": the runtime instance is the ComponentImpl; CFML holds a generated
 	 * wrapper that extends X and delegates to it, so the object CFML sees is-a X.
 	 */
-	private static Object javaSuperWrap(PageContext pc, ComponentImpl cfc, Object[] args) throws PageException {
-		Class<?> javaSuper = cfc.getJavaSuperClass();
-		if (javaSuper == null) return cfc;
-		try {
-			return JavaProxyFactory.createProxy(pc, cfc, javaSuper, new Class[] { Component.class }, args);
-		}
-		catch (java.io.IOException e) {
-			throw new ApplicationException("component extends=[" + javaSuper.getName() + "]: " + e.getMessage());
-		}
+	public static Object javaSuperWrap(PageContext pc, ComponentImpl cfc, Object[] args) throws PageException {
+		if (cfc == null || cfc.getJavaSuperClass() == null) return cfc;
+		return Reflector.toJavaProxy(pc, cfc, args);
 	}
 
 	/**

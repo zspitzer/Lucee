@@ -154,6 +154,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private PageSource pageSource;
 	private ComponentPageImpl cp;
 	private Class<?> javaSuperClass;
+	private transient Object javaProxy;
 	private ComponentScope scope;
 
 	// for all the same
@@ -330,6 +331,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			trg.hasInjectedFunctions = hasInjectedFunctions;
 			trg.isExtended = isExtended;
 			trg.afterConstructor = afterConstructor;
+			trg.javaSuperClass = javaSuperClass;
+			trg.javaProxy = null;
 			trg.dataMemberDefaultAccess = dataMemberDefaultAccess;
 			// LDEV-6298 follow-up: ComponentProperties is treated as immutable post-init
 			// (its only post-init mutator setInline() runs in ComponentLoader before any
@@ -521,6 +524,14 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		return javaSuperClass;
 	}
 
+	public Object getJavaProxy() {
+		return javaProxy;
+	}
+
+	public void setJavaProxy(Object javaProxy) {
+		this.javaProxy = javaProxy;
+	}
+
 
 	/**
 	 * initalize the Component
@@ -533,11 +544,12 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	public void init(PageContext pageContext, ComponentPageImpl componentPage, boolean executeConstr) throws PageException {
 		this.pageSource = componentPage.getPageSource();
 
+		String javaExtend = null;
 		// extends
 		if (!StringUtil.isEmpty(properties.extend)) {
 			String extend = properties.extend.trim();
 			if (extend.startsWith("java:")) {
-				javaSuperClass = loadJavaSuperClass(pageContext, extend.substring(5).trim());
+				javaExtend = extend.substring(5).trim();
 			}
 			else {
 				base = ComponentLoader.searchComponent(pageContext, componentPage.getPageSource(), properties.extend, Boolean.TRUE, null, true, executeConstr);
@@ -575,6 +587,9 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			absFin.add(InterfaceImpl.loadInterfaces(pageContext, getPageSource(), properties.implement));
 			// abstrCollection.implement(pageContext,getPageSource(),properties.implement);
 		}
+
+		// resolve the java superclass after the CFML interfaces are merged so interface javasettings apply (C3)
+		if (javaExtend != null) javaSuperClass = loadJavaSuperClass(pageContext, javaExtend);
 
 		long indexBase = 0;
 		if (base != null) {
@@ -1536,7 +1551,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	@Override
 	public String getBaseAbsName() {
-		return top.base.pageSource.getComponentName();
+		return top.base == null ? top.properties.extend : top.base.pageSource.getComponentName();
 	}
 
 	@Override
@@ -1640,11 +1655,24 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			c = c.base;
 		}
 		while (c != null);
+		if (javaSuperClass != null && Reflector.isInstaneOf(javaSuperClass, type)) return true;
+		if (isJavaImplements(type)) return true;
 		if (StringUtil.endsWithIgnoreCase(type, "component")) {
 			if (type.equalsIgnoreCase("component")) return true;
 			if (type.equalsIgnoreCase("web-inf.cftags.component")) return true;
 			// if(type.equalsIgnoreCase("web-inf.lucee.context.component")) return true;
 
+		}
+		return false;
+	}
+
+	private boolean isJavaImplements(String type) {
+		Object o = properties.meta == null ? null : properties.meta.get(KeyConstants._implementsjava, null);
+		if (o == null) return false;
+		String s = Caster.toString(o, null);
+		if (StringUtil.isEmpty(s, true)) return false;
+		for (String part: ListUtil.listToStringArray(s, ',')) {
+			if (part.trim().equalsIgnoreCase(type)) return true;
 		}
 		return false;
 	}
@@ -1657,6 +1685,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (type.equalsIgnoreCase(c.pageSource.getComponentName())) return true;
 		if (type.equalsIgnoreCase(c._getName())) return true;
 
+		if (javaSuperClass != null && Reflector.isInstaneOf(javaSuperClass, type)) return true;
+		if (isJavaImplements(type)) return true;
 		// check interfaces
 		if (c.absFin != null) {
 			Iterator<InterfaceImpl> it = c.absFin.getInterfaceIt();
@@ -2236,7 +2266,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			if (existing != null) {
 				if (existing.getModifier() == Member.MODIFIER_FINAL) {
 					throw new ExpressionException("Attempt to modify a 'final' member [" + key + "] within the 'this' scope of the component [" + cp.getComponentName()
-							+ "]. This member is declared as 'final' in the base component [" + base.cp.getComponentName()
+							+ "]. This member is declared as 'final' in the base component [" + (base == null ? top.properties.extend : base.cp.getComponentName())
 							+ "] or a component extended by it, and cannot be overridden.");
 				}
 
@@ -2993,6 +3023,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		this.base = other.base;
 		this.cp = other.cp;
 		this.pageSource = other.pageSource;
+		this.javaSuperClass = other.javaSuperClass;
+		this.javaProxy = null;
 		// this.constructorUDFs=other.constructorUDFs;
 		this.dataMemberDefaultAccess = other.dataMemberDefaultAccess;
 		this.absFin = other.absFin;
