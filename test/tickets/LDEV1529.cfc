@@ -79,6 +79,16 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( findNoCase( "use the implements attribute", msg ) > 0 ).toBeTrue();
 			} );
 
+
+			it( title="the java-factory path is equivalent to new: loadInstance runs init", body=function( currentSpec ) {
+				var cdi = createObject( "java", "lucee.transformer.library.ClassDefinitionImpl" );
+				var objClass = createObject( "java", "java.lang.Object" ).getClass();
+				var clazz = cdi.cfmlToClass( "LDEV1529.ArrayListChild", objClass );
+				var inst = createObject( "java", "lucee.commons.lang.ClassUtil" ).loadInstance( clazz );
+				expect( inst.myMethod() ).toBe( "cfml-side:default" );
+				inst.add( "x" );
+				expect( inst.size() ).toBe( 1 );
+			} );
 			it( title="a CFML member serving an interface contract keeps the declared signature", body=function( currentSpec ) {
 				var c = new LDEV1529.CmpChild();
 				expect( isInstanceOf( c, "java.util.Comparator" ) ).toBeTrue();

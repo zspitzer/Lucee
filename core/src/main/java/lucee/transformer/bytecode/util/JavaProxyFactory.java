@@ -393,9 +393,19 @@ public final class JavaProxyFactory {
 					adapter.loadThis();
 					adapter.invokeConstructor(typeExtends, SUPER_CONSTRUCTOR);
 
-					// PageContextUtil.createPageContext();
-					adapter.invokeStatic(Types.PAGE_CONTEXT_UTIL, CREATE_PAGECONTEXT);
+					// The thread's PageContext when there is one, a dummy only when there
+					// is none — the wrapper shares the caller's page context instead of
+					// building a fresh one per instance
+					adapter.invokeStatic(Type.getType(CFMLEngineFactory.class), new org.objectweb.asm.commons.Method("getInstance", Type.getType(CFMLEngine.class), new Type[] {}));
+					adapter.visitInsn(Opcodes.ICONST_0); // cloneParentIfNotExist=false — null when the thread has none
+					adapter.invokeInterface(Type.getType(CFMLEngine.class), new org.objectweb.asm.commons.Method("getThreadPageContext", Types.PAGE_CONTEXT, new Type[] { Type.BOOLEAN_TYPE }));
 					adapter.visitVarInsn(Opcodes.ASTORE, 1); // Store the PageContext in a local variable (index 1)
+					Label havePc = new Label();
+					adapter.visitVarInsn(Opcodes.ALOAD, 1);
+					adapter.visitJumpInsn(Opcodes.IFNONNULL, havePc);
+					adapter.invokeStatic(Types.PAGE_CONTEXT_UTIL, CREATE_PAGECONTEXT);
+					adapter.visitVarInsn(Opcodes.ASTORE, 1);
+					adapter.visitLabel(havePc);
 
 					// this.config = pc.getConfig();
 					adapter.loadThis(); // Load 'this' onto the stack
@@ -435,6 +445,22 @@ public final class JavaProxyFactory {
 					}
 
 					adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "cfc", COMPONENT_NAME);
+
+					// Run the CFML init like `new X()` does — the java-factory path
+					// (ClassUtil.loadInstance on the proxy class) must be equivalent to
+					// new. init's return value is dropped: a ctor returns this, not
+					// whatever init returns
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.visitVarInsn(Opcodes.ALOAD, 1);
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
+					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("getInitKey", Type.getType(lucee.runtime.type.Collection.Key.class), new Type[] {}));
+					adapter.visitInsn(Opcodes.ICONST_0);
+					adapter.visitTypeInsn(Opcodes.ANEWARRAY, Type.getType(Object.class).getInternalName());
+					adapter.invokeInterface(Types.COMPONENT, new org.objectweb.asm.commons.Method("call", Types.OBJECT, new Type[] { Types.PAGE_CONTEXT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY }));
+					adapter.visitInsn(Opcodes.POP); // init's value is dropped
 
 					// End label
 					adapter.visitLabel(end);
