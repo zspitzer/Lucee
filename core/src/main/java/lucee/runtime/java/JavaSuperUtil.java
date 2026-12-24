@@ -234,6 +234,70 @@ public final class JavaSuperUtil {
 		}
 	}
 
+	/**
+	 * Strict ctor fit — the 2026-12-23 decision: instance-assignable after
+	 * unboxing/widening only. String→number, narrowing (double→float), anything→String
+	 * stringify are no-fit. Method dispatch keeps the lenient score(); this is
+	 * super-ctor selection only.
+	 */
+	private static int scoreCtor(Class<?>[] pts, boolean varargs, Object[] args) {
+		if (!varargs) {
+			if (pts.length != args.length) return MAX_SCORE;
+			int s = 0;
+			for (int i = 0; i < pts.length; i++) {
+				int ps = scoreParamCtor(pts[i], args[i]);
+				if (ps >= MAX_SCORE) return MAX_SCORE;
+				if (ps > s) s = ps;
+			}
+			return s;
+		}
+		int fixed = pts.length - 1;
+		if (fixed < 0 || args.length < fixed) return MAX_SCORE;
+		if (args.length == pts.length && isArrayCompatible(pts[fixed], args[fixed])) {
+			int s = 0;
+			for (int i = 0; i < pts.length; i++) {
+				int ps = scoreParamCtor(pts[i], args[i]);
+				if (ps >= MAX_SCORE) return MAX_SCORE;
+				if (ps > s) s = ps;
+			}
+			return s;
+		}
+		int s = 0;
+		for (int i = 0; i < fixed; i++) {
+			int ps = scoreParamCtor(pts[i], args[i]);
+			if (ps >= MAX_SCORE) return MAX_SCORE;
+			if (ps > s) s = ps;
+		}
+		Class<?> comp = pts[fixed].getComponentType();
+		if (comp == null) return MAX_SCORE;
+		for (int i = fixed; i < args.length; i++) {
+			int ps = scoreParamCtor(comp, args[i]);
+			if (ps >= MAX_SCORE) return MAX_SCORE;
+			if (ps > s) s = ps;
+		}
+		return s + 1;
+	}
+
+	private static int scoreParamCtor(Class<?> t, Object a) {
+		if (a == null) return t.isPrimitive() ? MAX_SCORE : 0;
+		if (t.isInstance(a)) return 0;
+		if (a instanceof String) return t == char.class || t == Character.class ? (((String) a).length() == 1 ? 0 : MAX_SCORE) : MAX_SCORE;
+		if (a instanceof Boolean) return t == boolean.class || t == Boolean.class ? 0 : MAX_SCORE;
+		if (a instanceof Number) {
+			// unbox-exact 0, widening/Long→int 1 — the score encodes specificity (the
+			// primitive-blind compareSpecificity can't rank int vs double); CFML integers
+			// arrive as Long, and the decision lets them fit int ctors too
+			if (t == double.class || t == Double.class) return (a instanceof Double) ? 0 : 1;
+			if (t == int.class || t == Integer.class)
+				return (a instanceof Integer) ? 0 : (a instanceof Long || a instanceof Short || a instanceof Byte) ? 1 : MAX_SCORE;
+			if (t == long.class || t == Long.class)
+				return (a instanceof Long) ? 0 : (a instanceof Integer || a instanceof Short || a instanceof Byte) ? 1 : MAX_SCORE;
+			return MAX_SCORE;
+		}
+		if (t.isArray() && Decision.isArray(a)) return 1;
+		return MAX_SCORE;
+	}
+
 	private static Object[] convert(Class<?>[] pts, boolean varargs, Object[] args) throws PageException {
 		if (!varargs) {
 			Object[] out = new Object[pts.length];
@@ -297,10 +361,11 @@ public final class JavaSuperUtil {
 
 	/**
 	 * Super-ctor passthrough: the generated proxy ctor asks which base constructor fits these args —
-	 * same arity, best score (instance-fits, castable), then most specific, then signature order.
+	 * same arity, strict fit (instance-assignable after unboxing/widening — no coercion,
+	 * no narrowing), then most specific, then signature order.
 	 * Returns the selection (index into superCtorCandidates() + converted args copy) or null when
-	 * nothing fits. A varargs-only match throws instead — the generated ctor branch chain does not
-	 * build the varargs array yet.
+	 * nothing fits. A varargs-only match returns the selection with varargs=true — the
+	 * generated ctor branch packs the tail into the array.
 	 */
 	public static SuperCtor selectSuperCtor(Class<?> base, Object[] args) throws PageException {
 		Constructor<?>[] ctors = superCtorCandidates(base);
@@ -309,10 +374,10 @@ public final class JavaSuperUtil {
 		boolean varargsFits = false;
 		for (Constructor<?> c: ctors) {
 			if (c.isVarArgs()) {
-				if (score(c.getParameterTypes(), true, args) < MAX_SCORE) varargsFits = true;
+				if (scoreCtor(c.getParameterTypes(), true, args) < MAX_SCORE) varargsFits = true;
 				continue;
 			}
-			if (score(c.getParameterTypes(), false, args) >= MAX_SCORE) continue;
+			if (scoreCtor(c.getParameterTypes(), false, args) >= MAX_SCORE) continue;
 			candidates.add(c);
 		}
 		if (candidates.isEmpty()) {
@@ -320,7 +385,7 @@ public final class JavaSuperUtil {
 				// pack the tail in the generated ctor branch — raw args go, the branch builds the array
 				Constructor<?> va = null;
 				for (Constructor<?> c: ctors) {
-					if (c.isVarArgs() && score(c.getParameterTypes(), true, args) < MAX_SCORE) { va = c; break; }
+					if (c.isVarArgs() && scoreCtor(c.getParameterTypes(), true, args) < MAX_SCORE) { va = c; break; }
 				}
 				int vIndex = -1;
 				for (int i = 0; i < ctors.length; i++) {
@@ -333,8 +398,8 @@ public final class JavaSuperUtil {
 		}
 		Collections.sort(candidates, new Comparator<Constructor<?>>() {
 			public int compare(Constructor<?> a, Constructor<?> b) {
-				int sa = score(a.getParameterTypes(), false, fargs);
-				int sb = score(b.getParameterTypes(), false, fargs);
+				int sa = scoreCtor(a.getParameterTypes(), false, fargs);
+				int sb = scoreCtor(b.getParameterTypes(), false, fargs);
 				if (sa != sb) return sa - sb;
 				int sp = compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
 				if (sp != 0) return sp;
