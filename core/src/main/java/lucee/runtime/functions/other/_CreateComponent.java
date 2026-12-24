@@ -18,6 +18,11 @@
  */
 package lucee.runtime.functions.other;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import lucee.runtime.type.FunctionArgument;
 import lucee.commons.lang.ClassException;
 import lucee.commons.lang.ClassUtil;
 import lucee.commons.lang.ExceptionUtil;
@@ -136,8 +141,11 @@ public final class _CreateComponent {
 		// named arguments
 		else if (objArr[0] instanceof FunctionValue) {
 			if (cfc == null) throw new ApplicationException("named arguments are not supported with classes.");
-			if (cfc.getJavaSuperClass() != null) javaSuperWrap(pc, cfc, EMPTY);
 			Struct args = Caster.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
+			// java-extends: named values are super-ctor candidates — init's declared
+			// param order first, undeclared names in call order after; exact-fit-or-loud,
+			// init still receives everything by name
+			if (cfc.getJavaSuperClass() != null) javaSuperWrap(pc, cfc, namedSuperArgs(cfc, initKey, args));
 			rtn = cfc.callWithNamedValues(pc, initKey, args);
 		}
 		// no name arguments
@@ -176,6 +184,44 @@ public final class _CreateComponent {
 	public static Object javaSuperWrap(PageContext pc, ComponentImpl cfc, Object[] args) throws PageException {
 		if (cfc == null || cfc.getJavaSuperClass() == null) return cfc;
 		return Reflector.toJavaProxy(pc, cfc, args);
+	}
+
+	/**
+	 * Super-ctor candidates from named args: the init's declared params that were
+	 * passed, in declared order, then undeclared names in call order — named and
+	 * positional are one list, so anything that cannot bind is loud.
+	 */
+	private static Object[] namedSuperArgs(ComponentImpl cfc, Key initKey, Struct args) {
+		UDF init = (UDF) cfc.getMember(0, initKey, false, true);
+		FunctionArgument[] declared = init == null ? null : init.getFunctionArguments();
+		List<Object> vals = new ArrayList<Object>();
+		if (declared != null) {
+			for (FunctionArgument a : declared) {
+				Iterator<Map.Entry<Key, Object>> it = args.entryIterator();
+				while (it.hasNext()) {
+					Map.Entry<Key, Object> e = it.next();
+					if (e.getKey().equalsIgnoreCase(a.getName())) {
+						vals.add(e.getValue());
+						break;
+					}
+				}
+			}
+		}
+		Iterator<Map.Entry<Key, Object>> it = args.entryIterator();
+		while (it.hasNext()) {
+			Map.Entry<Key, Object> e = it.next();
+			boolean isDeclared = false;
+			if (declared != null) {
+				for (FunctionArgument a : declared) {
+					if (e.getKey().equalsIgnoreCase(a.getName())) {
+						isDeclared = true;
+						break;
+					}
+				}
+			}
+			if (!isDeclared) vals.add(e.getValue());
+		}
+		return vals.toArray();
 	}
 
 	/**

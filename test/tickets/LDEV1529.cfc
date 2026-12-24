@@ -4,7 +4,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 		describe( "LDEV-1529 component extends java class", function() {
 
 			it( title="new returns a wrapper that is-a the java base", body=function( currentSpec ) {
-				var arr = new LDEV1529.ArrayListChild( spikeName="probe" );
+				var arr = new LDEV1529.ArrayListChild();
 				expect( arr.getClass().getSuperclass().getName() ).toBe( "java.util.ArrayList" );
 				expect( isInstanceOf( arr, "java.util.ArrayList" ) ).toBeTrue();
 				expect( isInstanceOf( arr, "java.util.List" ) ).toBeTrue();
@@ -19,11 +19,28 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			} );
 
 			it( title="CFML methods and state live on the component side", body=function( currentSpec ) {
-				var arr = new LDEV1529.ArrayListChild( spikeName="probe" );
-				expect( arr.myMethod() ).toBe( "cfml-side:probe" );
-				expect( arr.callerMethod() ).toBe( "via:42:probe" );
+				var arr = new LDEV1529.ArrayListChild();
+				expect( arr.myMethod() ).toBe( "cfml-side:default" );
+				expect( arr.callerMethod() ).toBe( "via:42:default" );
 				arr.spikeName = "mutated";
 				expect( arr.spikeName ).toBe( "mutated" );
+			} );
+
+
+			it( title="named args that cannot bind to the base ctor fail loud", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.ArrayListChild( spikeName="probe" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "constructor", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="named args reach the super ctor in init's declared order", body=function( currentSpec ) {
+				var t = new LDEV1529.ThreadChild( name="worker" );
+				expect( t.getName() ).toBe( "worker" );
 			} );
 
 			it( title="named arguments reach CFML functions on the wrapper", body=function( currentSpec ) {
