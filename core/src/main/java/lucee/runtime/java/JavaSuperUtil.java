@@ -45,6 +45,33 @@ public final class JavaSuperUtil {
 		return base == null || base == Object.class || args == null ? null : resolve(base, name, args);
 	}
 
+	/**
+	 * A default interface method the component instance serves but the CFC does not define: the
+	 * generated proxy class implements the interface without overriding the default, so the JVM
+	 * resolves it on the instance — CFML dispatch has to find it the same way.
+	 */
+	public static Method findDefaultMethod(Object component, String name, Object[] args) {
+		final Object[] fargs = args;
+		List<Method> candidates = new ArrayList<Method>();
+		for (Class<?> iface: component.getClass().getInterfaces()) {
+			for (Method m: iface.getMethods()) {
+				if (!m.isDefault() || !m.getName().equalsIgnoreCase(name)) continue;
+				if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+				candidates.add(m);
+			}
+		}
+		if (candidates.isEmpty()) return null;
+		Collections.sort(candidates, new Comparator<Method>() {
+			public int compare(Method a, Method b) {
+				int sa = score(a.getParameterTypes(), a.isVarArgs(), fargs);
+				int sb = score(b.getParameterTypes(), b.isVarArgs(), fargs);
+				if (sa != sb) return sa - sb;
+				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+			}
+		});
+		return candidates.get(0);
+	}
+
 	public static Object invokeBaseMethod(Method m, Object proxy, Object[] args) throws PageException {
 		try {
 			return m.invoke(proxy, convert(m.getParameterTypes(), m.isVarArgs(), args));

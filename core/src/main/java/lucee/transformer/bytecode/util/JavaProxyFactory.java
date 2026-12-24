@@ -907,6 +907,10 @@ public final class JavaProxyFactory {
 		for (int i = 0; i < methods.length; i++) {
 			Method method = methods[i];
 			if (Modifier.isStatic(method.getModifiers())) continue;
+			// default methods are left to the JVM: the proxy does not override them, so the
+			// interface default resolves on the instance — a CFC delegate here would loop back
+			// through onMissingMethod (the CFC does not serve the name)
+			if (method.isDefault()) continue;
 			String name = method.getName();
 			Class<?>[] pts = method.getParameterTypes();
 			if (protocol && "call".equals(name)) {

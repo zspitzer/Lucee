@@ -874,14 +874,25 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private static final Collection.Key MISSING_METHOD_NAME = KeyImpl.getInstance("missingMethodName");
 	private static final Collection.Key MISSING_METHOD_ARGS = KeyImpl.getInstance("missingMethodArguments");
 
+	private boolean hasJavaContract(PageContext pc) {
+		if (getJavaSuperClass() != null) return true;
+		Struct md = null;
+		try { md = getMetaData(pc); }
+		catch (PageException pe) {}
+		return md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
+	}
+
+
 	public Object onMissingMethod(PageContext pc, int access, Member member, String name, Object _args[], Struct _namedArgs, boolean superAccess) throws PageException {
 		// java-extends: a base method serving this call wins over onMissingMethod — is-a must hold
 		// for names the base really serves; abstract bases dispatch virtually onto the wrapper's
 		// delegates, so unimplemented names still land here
 		if (_args != null) {
 			Object proxy = getJavaProxy();
+			if (proxy == null && hasJavaContract(pc)) proxy = Reflector.componentToClass(pc, this);
 			if (proxy != null) {
 				Method m = JavaSuperUtil.findBaseMethod(proxy, name, _args);
+				if (m == null) m = JavaSuperUtil.findDefaultMethod(proxy, name, _args);
 				if (m != null) return JavaSuperUtil.invokeBaseMethod(m, proxy, _args);
 			}
 		}
