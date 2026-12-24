@@ -30,6 +30,9 @@ import lucee.commons.io.res.filter.ResourceNameFilter;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.commons.lang.StringUtil;
 import lucee.runtime.ComponentImpl;
+import java.lang.reflect.Method;
+import lucee.runtime.java.JavaSuperUtil;
+import lucee.runtime.reflection.Reflector;
 import lucee.runtime.ComponentScope;
 import lucee.runtime.PageContext;
 import lucee.runtime.PageContextImpl;
@@ -956,6 +959,22 @@ public final class UndefinedImpl extends StructSupport implements Undefined, Obj
 	}
 
 	private Object onMissingFunction(PageContext pc, final Key methodName, Object[] _args, Struct _namedArgs) throws PageException {
+		// java-extends: an unqualified call may be a base method — Java resolves it on
+		// this; positional only, named-arg calls fall through to the normal error
+		if (_args != null) {
+			Object thisScope = ((PageContextImpl) pc).us(KeyConstants._THIS);
+			if (thisScope instanceof ComponentImpl) {
+				ComponentImpl cfc = (ComponentImpl) thisScope;
+				if (cfc.hasJavaContract(pc)) {
+					Object proxy = cfc.getJavaProxy();
+					if (proxy == null) proxy = Reflector.componentToClass(pc, cfc);
+					Method m = JavaSuperUtil.findBaseMethod(proxy, methodName.getString(), _args);
+					if (m == null) m = JavaSuperUtil.findDefaultMethod(proxy, methodName.getString(), _args);
+					if (m != null) return JavaSuperUtil.invokeBaseMethod(m, proxy, _args);
+				}
+			}
+		}
+
 		ApplicationContextSupport ac = (ApplicationContextSupport) pc.getApplicationContext();
 		if (ac instanceof ModernApplicationContext) {
 			ComponentImpl appcfc = (ComponentImpl) ((ModernApplicationContext) ac).getComponent();

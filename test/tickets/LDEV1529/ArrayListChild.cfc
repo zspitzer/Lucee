@@ -4,7 +4,7 @@ component extends="java:java.util.ArrayList" {
 
 	function init( spikeName="default" ) {
 		variables.spikeName = arguments.spikeName;
-		this.add( "seed" );
+		add( "seed" );
 		return this;
 	}
 

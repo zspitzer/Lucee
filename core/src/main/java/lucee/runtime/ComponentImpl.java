@@ -874,7 +874,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private static final Collection.Key MISSING_METHOD_NAME = KeyImpl.getInstance("missingMethodName");
 	private static final Collection.Key MISSING_METHOD_ARGS = KeyImpl.getInstance("missingMethodArguments");
 
-	private boolean hasJavaContract(PageContext pc) {
+	public boolean hasJavaContract(PageContext pc) {
 		if (getJavaSuperClass() != null) return true;
 		Struct md = null;
 		try { md = getMetaData(pc); }
