@@ -101,6 +101,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( findNoCase( "use the implements attribute", msg ) > 0 ).toBeTrue();
 			} );
 
+			it( title="a protected final base method does not break class generation", body=function( currentSpec ) {
+				var child = new LDEV1529.ProtectedFinalChild();
+				// protected non-final hook: bridged, and the CFML-first override wins
+				expect( child.callOpen() ).toBe( "open-cfml" );
+				// protected final: not bridged (cannot override final), but callable — base dispatch runs the real java method
+				expect( child.callFinal() ).toBe( "final-ok" );
+			} );
+
 
 			it( title="the java-factory path is equivalent to new: loadInstance runs init", body=function( currentSpec ) {
 				var cdi = createObject( "java", "lucee.transformer.library.ClassDefinitionImpl" );

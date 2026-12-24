@@ -824,7 +824,7 @@ public final class JavaProxyFactory {
 	private static void createProtectedSuperBridges(ClassWriter cw, Map<String, Class> mDone, Class<?> base, String className) {
 		for (Method m: getBaseMethods(base)) {
 			int mod = m.getModifiers();
-			if (!Modifier.isProtected(mod) || Modifier.isAbstract(mod)) continue;
+			if (!Modifier.isProtected(mod) || Modifier.isAbstract(mod) || Modifier.isFinal(mod)) continue;
 			if (isObjectMethod(m.getName())) continue;
 			String str = m.getName() + "(" + Reflector.getDspMethods(m.getParameterTypes()) + ")";
 			if (mDone.get(str) != null) continue;
