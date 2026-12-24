@@ -101,10 +101,15 @@ public final class _CreateComponent {
 				if (arg1 instanceof FunctionValue) {
 					Struct args = Caster.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
 					EntityNew.setPropeties(pc, cfc, args, true);
+					// java-extends: named values are super-ctor candidates too — no init
+					// here, so call order is the candidate order; exact-fit-or-loud
+					if (cfc.getJavaSuperClass() != null) superArgs = namedSuperArgs(cfc, initKey, args);
 				}
 				else if (Decision.isStruct(arg1) && !Decision.isComponent(arg1) && objArr.length == (hasType ? 3 : 2)) {
 					Struct args = Caster.toStruct(arg1);
 					EntityNew.setPropeties(pc, cfc, args, true);
+					// struct form: same candidate list, struct order
+					if (cfc.getJavaSuperClass() != null) superArgs = namedSuperArgs(cfc, initKey, args);
 				}
 				else if (cfc.getJavaSuperClass() != null) {
 					int len = objArr.length - (hasType ? 2 : 1);

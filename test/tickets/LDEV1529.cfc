@@ -43,6 +43,11 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( t.getName() ).toBe( "worker" );
 			} );
 
+			it( title="named args reach the super ctor with no init — call order", body=function( currentSpec ) {
+				var t = new LDEV1529.NoInitThread( name="worker" );
+				expect( t.getName() ).toBe( "worker" );
+			} );
+
 			it( title="named arguments reach CFML functions on the wrapper", body=function( currentSpec ) {
 				var arr = new LDEV1529.ArrayListChild();
 				expect( arr.cfmlOnly( n=4 ) ).toBe( 8 );
