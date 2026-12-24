@@ -497,7 +497,9 @@ public final class JavaProxyFactory {
 						// this goes first: invokespecial <init> wants [uninitializedThis, args...]
 						adapter.loadThis();
 						Class<?>[] pts = superCtors[k].getParameterTypes();
-						for (int i = 0; i < pts.length; i++) {
+						boolean varargs = superCtors[k].isVarArgs();
+						int fixed = varargs ? pts.length - 1 : pts.length;
+						for (int i = 0; i < fixed; i++) {
 							adapter.visitVarInsn(Opcodes.ALOAD, 3);
 							adapter.push(i);
 							adapter.visitInsn(Opcodes.AALOAD);
@@ -507,6 +509,47 @@ public final class JavaProxyFactory {
 											new org.objectweb.asm.commons.Method(unboxMethod(pts[i]), Type.getType(pts[i]), new Type[0]));
 							}
 							else adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getInternalName(pts[i]));
+						}
+						if (varargs) {
+							// pack the trailing args into the last (array) parameter — counter in local 5
+							Class<?> comp = pts[fixed].getComponentType();
+							Type compType = Type.getType(comp);
+							// anewarray wants the length on the stack first: args.length - fixed
+							adapter.visitVarInsn(Opcodes.ALOAD, 3);
+							adapter.visitInsn(Opcodes.ARRAYLENGTH);
+							adapter.push(fixed);
+							adapter.visitInsn(Opcodes.ISUB);
+							adapter.visitTypeInsn(Opcodes.ANEWARRAY, compType.getInternalName());
+							adapter.push(fixed);
+							adapter.visitVarInsn(Opcodes.ISTORE, 5);
+							Label lCond = new Label();
+							Label lBody = new Label();
+							adapter.visitJumpInsn(Opcodes.GOTO, lCond);
+							adapter.visitLabel(lBody);
+							adapter.visitInsn(Opcodes.DUP);
+							// aaload pops index-then-arrayref; aastore wants [arrayref, index, value] —
+							// push the index again after the load and swap it under the value
+							adapter.visitVarInsn(Opcodes.ALOAD, 3);
+							adapter.visitVarInsn(Opcodes.ILOAD, 5);
+							adapter.visitInsn(Opcodes.AALOAD);
+							if (comp.isPrimitive()) {
+								adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(boxedClass(comp)).getInternalName());
+								adapter.invokeVirtual(Type.getType(boxedClass(comp)),
+											new org.objectweb.asm.commons.Method(unboxMethod(comp), Type.getType(comp), new Type[0]));
+							}
+							else adapter.visitTypeInsn(Opcodes.CHECKCAST, compType.getInternalName());
+							adapter.visitVarInsn(Opcodes.ILOAD, 5);
+							adapter.visitInsn(Opcodes.SWAP);
+							adapter.visitInsn(Opcodes.AASTORE);
+							adapter.visitVarInsn(Opcodes.ILOAD, 5);
+							adapter.push(1);
+							adapter.visitInsn(Opcodes.IADD);
+							adapter.visitVarInsn(Opcodes.ISTORE, 5);
+							adapter.visitLabel(lCond);
+							adapter.visitVarInsn(Opcodes.ILOAD, 5);
+							adapter.visitVarInsn(Opcodes.ALOAD, 3);
+							adapter.visitInsn(Opcodes.ARRAYLENGTH);
+							adapter.visitJumpInsn(Opcodes.IF_ICMPLT, lBody);
 						}
 						adapter.invokeConstructor(typeExtends, new org.objectweb.asm.commons.Method("<init>", Types.VOID, ASMUtil.toTypes(pts)));
 						adapter.visitVarInsn(Opcodes.ALOAD, 0);

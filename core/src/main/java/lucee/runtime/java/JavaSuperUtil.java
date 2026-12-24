@@ -317,7 +317,17 @@ public final class JavaSuperUtil {
 		}
 		if (candidates.isEmpty()) {
 			if (varargsFits) {
-				throw new ApplicationException("component extends=[" + base.getName() + "]: a constructor matching " + args.length + " argument(s) is varargs, which is not supported yet");
+				// pack the tail in the generated ctor branch — raw args go, the branch builds the array
+				Constructor<?> va = null;
+				for (Constructor<?> c: ctors) {
+					if (c.isVarArgs() && score(c.getParameterTypes(), true, args) < MAX_SCORE) { va = c; break; }
+				}
+				int vIndex = -1;
+				for (int i = 0; i < ctors.length; i++) {
+					if (ctors[i].equals(va)) { vIndex = i; break; }
+				}
+				if (vIndex < 0) return null;
+				return new SuperCtor(vIndex, args, true);
 			}
 			return null;
 		}
@@ -346,10 +356,16 @@ public final class JavaSuperUtil {
 	public static final class SuperCtor {
 		public final int index;
 		public final Object[] args;
+		public final boolean varargs;
 
 		SuperCtor(int index, Object[] args) {
+			this(index, args, false);
+		}
+
+		SuperCtor(int index, Object[] args, boolean varargs) {
 			this.index = index;
 			this.args = args;
+			this.varargs = varargs;
 		}
 	}
 
