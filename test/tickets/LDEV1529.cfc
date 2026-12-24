@@ -48,15 +48,10 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( t.getName() ).toBe( "worker" );
 			} );
 
-			it( title="a varargs-only super ctor fails with a clear error", body=function( currentSpec ) {
-				var msg = "";
-				try {
-					new LDEV1529.VarArgsChild( "a", "b" );
-				}
-				catch ( any e ) {
-					msg = e.message;
-				}
-				expect( findNoCase( "varargs", msg ) > 0 ).toBeTrue();
+			it( title="a varargs-only super ctor packs the tail", body=function( currentSpec ) {
+				var v = new LDEV1529.VarArgsChild( "a", "b" );
+				expect( arrayLen( v.getParts() ) ).toBe( 2 );
+				expect( v.getParts()[ 2 ] ).toBe( "b" );
 			} );
 
 
@@ -152,6 +147,27 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			} );
 
 
+
+			describe( "LDEV-1529 A7: abstract stubs and default inheritance", function() {
+
+				it( title="an unimplemented abstract base method routes to onMissingMethod, not a crash", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						var c = new LDEV1529.AbstractChild();
+						msg = c.doWork();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( findNoCase( "caught-by-net", msg ) > 0 ).toBeTrue();
+				} );
+
+				it( title="an unimplemented default interface method inherits the default", body=function( currentSpec ) {
+					var g = new LDEV1529.GreeterChild();
+					expect( g.wave() ).toBe( "wave-default" );
+				} );
+
+			} );
 
 		} );
 	}
