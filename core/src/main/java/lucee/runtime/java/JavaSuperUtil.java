@@ -80,6 +80,9 @@ public final class JavaSuperUtil {
 			for (Method m: c.getDeclaredMethods()) {
 				int mod = m.getModifiers();
 				if (Modifier.isStatic(mod)) continue;
+				// an abstract base method cannot be invoked — the base cannot serve it, so the
+				// component's own handling (onMissingMethod, then the function error) sees the name
+				if (Modifier.isAbstract(mod)) continue;
 				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
 				if (!m.getName().equalsIgnoreCase(name)) continue;
 				if (isObjectGuard(m)) continue;

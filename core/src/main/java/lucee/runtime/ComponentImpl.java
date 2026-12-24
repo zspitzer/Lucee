@@ -884,6 +884,12 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			}
 		}
 
+		// Object-protocol names are never swallowed by onMissingMethod — getClass keeps its
+		// built-in fallback even when a net exists
+		if (KeyConstants._getClass.equals(name)) {
+			return Reflector.componentToClass(pc, this).getClass();
+		}
+
 		Member ommm = access == -1 ? getMember(pc, KeyConstants._onmissingmethod, false, superAccess) : getMember(access, KeyConstants._onmissingmethod, false, superAccess);
 		if (ommm instanceof UDF) {
 			Argument args = new ArgumentImpl();
@@ -915,11 +921,6 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			Object[] newArgs = new Object[] { name, args };
 
 			return _call(pc, KeyConstants._onmissingmethod, (UDF) ommm, null, newArgs);
-		}
-
-		// getClass
-		if (KeyConstants._getClass.equals(name)) {
-			return Reflector.componentToClass(pc, this).getClass();
 		}
 
 		// When calling via super, use public access for error message since super calls should access
