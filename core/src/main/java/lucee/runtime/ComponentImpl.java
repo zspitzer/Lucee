@@ -939,8 +939,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		// When calling via super, use public access for error message since super calls should access
 		// inherited methods
 		int errorAccess = superAccess ? ACCESS_PUBLIC : access;
-		if (member == null) throw ComponentUtil.notFunction(this, KeyImpl.init(name), null, errorAccess);
-		throw ComponentUtil.notFunction(this, KeyImpl.init(name), member.getValue(), errorAccess);
+		if (member == null) throw ComponentUtil.notFunction(this, KeyImpl.init(name), null, errorAccess, _args);
+		throw ComponentUtil.notFunction(this, KeyImpl.init(name), member.getValue(), errorAccess, _args);
 	}
 
 	Object _call(PageContext pc, Collection.Key calledName, UDF udf, Struct namedArgs, Object[] args) throws PageException {

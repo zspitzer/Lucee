@@ -739,15 +739,19 @@ public final class ComponentUtil {
 		return defaultValue;
 	}
 
-	public static ExpressionException notFunction(Component c, Collection.Key key, Object member, int access) {
+	public static ExpressionException notFunction(Component c, Collection.Key key, Object member, int access, Object[] args) {
 		if (member == null) {
 			String strAccess = toStringAccess(access, "");
 
 			Collection.Key[] other = c.keys(access);
 
-			if (other.length == 0) return new ExpressionException("Component [" + c.getCallName() + "] has no " + strAccess + " function with name [" + key + "]");
+			// the arity disambiguates overloaded names; the access word drops out when the
+			// caller came in without one (access -1) — "has no  function" read as a typo
+			String tried = args != null ? " with " + args.length + " argument(s)" : "";
+			String accessWord = strAccess.length() == 0 ? "" : " " + strAccess;
+			if (other.length == 0) return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried);
 
-			return new ExpressionException("Component [" + c.getCallName() + "] has no " + strAccess + " function with name [" + key + "]",
+			return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried,
 					"Accessible functions are [" + ListUtil.arrayToList(other, ", ") + "]");
 		}
 		return new ExpressionException("Member [" + key + "] of component [" + c.getCallName() + "] is not a function", "Member is of type [" + Caster.toTypeName(member) + "]");
