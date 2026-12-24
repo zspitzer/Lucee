@@ -79,7 +79,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 6;
+	private static final int VERSION = 7;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -446,10 +446,26 @@ public final class JavaProxyFactory {
 
 					adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "cfc", COMPONENT_NAME);
 
+					// Bind this proxy as the inner's view before init runs, so base calls
+					// from init land on the instance the caller ends up holding
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
+					adapter.visitVarInsn(Opcodes.ALOAD, 0);
+					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("setJavaProxy", Types.VOID, new Type[] { Types.OBJECT }));
+
 					// Run the CFML init like `new X()` does — the java-factory path
 					// (ClassUtil.loadInstance on the proxy class) must be equivalent to
 					// new. init's return value is dropped: a ctor returns this, not
-					// whatever init returns
+					// whatever init returns. Skipped when the component has no init
+					// (HAS_INIT_FALSE = 2)
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
+					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("hasInit", Type.SHORT_TYPE, new Type[] {}));
+					adapter.push((short) 2);
+					Label noInit = new Label();
+					adapter.visitJumpInsn(Opcodes.IF_ICMPEQ, noInit);
 					adapter.loadThis();
 					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
 					adapter.visitVarInsn(Opcodes.ALOAD, 1);
@@ -461,6 +477,7 @@ public final class JavaProxyFactory {
 					adapter.visitTypeInsn(Opcodes.ANEWARRAY, Type.getType(Object.class).getInternalName());
 					adapter.invokeInterface(Types.COMPONENT, new org.objectweb.asm.commons.Method("call", Types.OBJECT, new Type[] { Types.PAGE_CONTEXT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY }));
 					adapter.visitInsn(Opcodes.POP); // init's value is dropped
+					adapter.visitLabel(noInit);
 
 					// End label
 					adapter.visitLabel(end);
@@ -584,6 +601,14 @@ public final class JavaProxyFactory {
 						adapter.visitVarInsn(Opcodes.ALOAD, 0);
 						adapter.visitVarInsn(Opcodes.ALOAD, 2);
 						adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "cfc", COMPONENT_NAME);
+						// bind this proxy as the inner's view so base calls from init
+						// (run by _CreateComponent after the wrap) land on the instance
+						// CFML holds
+						adapter.visitVarInsn(Opcodes.ALOAD, 0);
+						adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+						adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
+						adapter.visitVarInsn(Opcodes.ALOAD, 0);
+						adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("setJavaProxy", Types.VOID, new Type[] { Types.OBJECT }));
 						adapter.visitInsn(Opcodes.RETURN);
 						adapter.visitLabel(lNext);
 					}

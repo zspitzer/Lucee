@@ -14,8 +14,8 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var arr = new LDEV1529.ArrayListChild();
 				arr.add( "one" );
 				arr.add( "two" );
-				expect( arr.size() ).toBe( 2 );
-				expect( arr.get( 0 ) ).toBe( "one" );
+				expect( arr.size() ).toBe( 3 );
+				expect( arr.get( 0 ) ).toBe( "seed" );
 			} );
 
 			it( title="CFML methods and state live on the component side", body=function( currentSpec ) {
@@ -87,8 +87,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var inst = createObject( "java", "lucee.commons.lang.ClassUtil" ).loadInstance( clazz );
 				expect( inst.myMethod() ).toBe( "cfml-side:default" );
 				inst.add( "x" );
-				expect( inst.size() ).toBe( 1 );
+				expect( inst.size() ).toBe( 2 );
 			} );
+
+			it( title="init's base state is visible on the new'd wrapper", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				expect( arr.size() ).toBe( 1 );
+			} );
+
 			it( title="a CFML member serving an interface contract keeps the declared signature", body=function( currentSpec ) {
 				var c = new LDEV1529.CmpChild();
 				expect( isInstanceOf( c, "java.util.Comparator" ) ).toBeTrue();

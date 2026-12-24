@@ -117,7 +117,13 @@ public final class _CreateComponent {
 		Object rtn;
 		// no arguments
 		if (objArr.length == (hasType ? 2 : 1)) {
-			if (cfc != null) rtn = cfc.call(pc, initKey, EMPTY);
+			if (cfc != null) {
+				// java-extends: wrap before init — the 4-arg ctor binds the view, so
+				// base state written by init lands on the instance CFML holds; the
+				// tail wrap is a cache hit (same instance)
+				if (cfc.getJavaSuperClass() != null) javaSuperWrap(pc, cfc, EMPTY);
+				rtn = cfc.call(pc, initKey, EMPTY);
+			}
 			else {
 				try {
 					rtn = ClassUtil.loadInstance(cls);
@@ -130,6 +136,7 @@ public final class _CreateComponent {
 		// named arguments
 		else if (objArr[0] instanceof FunctionValue) {
 			if (cfc == null) throw new ApplicationException("named arguments are not supported with classes.");
+			if (cfc.getJavaSuperClass() != null) javaSuperWrap(pc, cfc, EMPTY);
 			Struct args = Caster.toFunctionValues(objArr, 0, objArr.length - (hasType ? 2 : 1));
 			rtn = cfc.callWithNamedValues(pc, initKey, args);
 		}
@@ -142,6 +149,7 @@ public final class _CreateComponent {
 					throw new ExpressionException("invalid argument definition, when using named parameters to a function, every parameter must have a name.");
 			}
 			if (cfc != null) {
+				if (cfc.getJavaSuperClass() != null) javaSuperWrap(pc, cfc, args);
 				rtn = cfc.call(pc, initKey, args);
 				ctorArgs = args;
 			}
