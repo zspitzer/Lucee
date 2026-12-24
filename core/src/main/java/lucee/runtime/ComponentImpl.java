@@ -514,6 +514,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		}
 		if (cls.isInterface())
 			throw new ApplicationException("component extends=[" + properties.extend + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
+		if (cls == Object.class)
+			throw new ApplicationException("component extends=[" + properties.extend + "]: java.lang.Object is not a valid base — use a real base class, or a plain component with no extends");
 		// abstract bases are fine: the generated wrapper implements the abstract methods
 		// through the CFML UDF delegates getSimpleMethods produces for the CFC's own members
 		// the generated proxy dispatches to a scored super ctor — any public or protected

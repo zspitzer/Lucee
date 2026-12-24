@@ -871,9 +871,11 @@ public final class JavaProxyFactory {
 				// exact signature — the loose CFML function signature can never override it
 				java.lang.reflect.Method baseOverride = findBaseOverride(cfc, nm, m.getParameterClasses().length);
 				if (baseOverride != null) {
-					// a final base method can't be overridden — a delegate would be a VerifyError
-					// at class load (Thread.getName()); the real java one is inherited
-					if (Modifier.isFinal(baseOverride.getModifiers())) continue;
+					// a final base method can't be overridden — fail loud naming the collision:
+					// a silent skip leaves the CFML function dead (the real java one wins,
+					// Thread.getName()) and a delegate would be a VerifyError at class load
+					if (Modifier.isFinal(baseOverride.getModifiers()))
+						throw new IOException("definition [" + getJavaSuper(cfc).getName() + "] has final method [" + nm + "/" + m.getParameterClasses().length + "] that the component cannot override — remove or rename the CFML function");
 					if (claimed.contains(methodKey(nm, baseOverride.getParameterTypes()))) continue;
 					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
 					continue;
