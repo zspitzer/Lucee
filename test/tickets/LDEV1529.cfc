@@ -142,11 +142,23 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 			it( title="a CFC extending a java base serves the base's interface abstract with typed params", body=function( currentSpec ) {
 				var e = new LDEV1529.AiEngineChild();
-				// 0-arg getters erase alike (loose bridge == declared abstract), so they work either way
+				// 0-arg getters erase alike on params, so CFML-side works either way; the declared
+				// return is the java-side case — the next test
 				expect( arrayLen( e.getModels() ) ).toBe( 0 );
 				// the base's final 1-arg createSession calls the 6-arg abstract; the CFC's 6-arg is
 				// bridged with the declared signature and serves it, so no AbstractMethodError
 				expect( isNull( e.createSession( "hi" ) ) ).toBeTrue();
+			} );
+
+			it( title="a 0-arg interface abstract the CFC serves is callable java-side (base template method)", body=function( currentSpec ) {
+				var e = new LDEV1529.AiEngineChild();
+				// The base's getModels(List) template calls getModels() — a java-side invoke on the
+				// wrapper. The CFC's 0-arg getModels must carry the declared List return: the cfml-first
+				// loose Object bridge would claim the slot and dedupe the declared delegate away, leaving
+				// the abstract open -> AbstractMethodError. Returns the CFC's [] (not the sentinel), so
+				// the template routed to the CFC's getModels().
+				var result = e.getModels( [ "sentinel" ] );
+				expect( arrayLen( result ) ).toBe( 0 );
 			} );
 		} );
 

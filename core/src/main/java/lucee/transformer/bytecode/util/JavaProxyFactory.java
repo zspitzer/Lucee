@@ -912,8 +912,13 @@ public final class JavaProxyFactory {
 	// no claim.
 	private static Set<String> claimedInterfaceKeys(Component cfc, Class[] interfaces) {
 		Set<String> claimed = new HashSet<String>();
-		if (interfaces == null) return claimed;
-		for (Class<?> clazz: interfaces) {
+		List<Class> all = new ArrayList<Class>();
+		if ( interfaces != null ) Collections.addAll( all, interfaces );
+		Class<?> base = getJavaSuper( cfc );
+		// extends-only wrapper: the base's interfaces are part of the contract too — claim their
+		// abstract slots so the cfml-first bridge yields them to the declared-signature delegate
+		if ( base != null ) Collections.addAll( all, base.getInterfaces() );
+		for ( Class<?> clazz: all ) {
 			if (clazz == Component.class) continue;
 			for (Method m: clazz.getMethods()) {
 				int mod = m.getModifiers();
