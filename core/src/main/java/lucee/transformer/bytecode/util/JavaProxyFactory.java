@@ -668,6 +668,13 @@ public final class JavaProxyFactory {
 				for (int i = 0; i < interfaces.length; i++) {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
+				// extends-java: the base's own interfaces carry abstract methods the CFC serves by
+				// name. Walk them too so a declared-signature delegate overrides them — else the
+				// inherited abstract stays unimplemented and the base's template-method call
+				// (AIEngineSupport.createSession calls the 6-arg) hits AbstractMethodError at invoke.
+				if (javaSuper) for (Class<?> iface : extendz.getInterfaces()) {
+					_createProxy(cw, cDone, mDone, cfc, iface, classPath);
+				}
 				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
 
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,

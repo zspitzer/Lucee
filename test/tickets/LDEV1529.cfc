@@ -139,6 +139,15 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( c.toString() ).toBe( "[a, b, c]" );
 			} );
 
+
+			it( title="a CFC extending a java base serves the base's interface abstract with typed params", body=function( currentSpec ) {
+				var e = new LDEV1529.AiEngineChild();
+				// 0-arg getters erase alike (loose bridge == declared abstract), so they work either way
+				expect( arrayLen( e.getModels() ) ).toBe( 0 );
+				// the base's final 1-arg createSession calls the 6-arg abstract; the CFC's 6-arg is
+				// bridged with the declared signature and serves it, so no AbstractMethodError
+				expect( isNull( e.createSession( "hi" ) ) ).toBeTrue();
+			} );
 		} );
 
 		describe( "LDEV-1529 A4: this binding and java surface", function() {
