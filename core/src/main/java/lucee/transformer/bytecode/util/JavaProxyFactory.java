@@ -68,6 +68,9 @@ import lucee.runtime.op.Caster;
 import lucee.runtime.op.JavaProxyUtilImpl;
 import lucee.runtime.osgi.OSGi;
 import lucee.runtime.reflection.Reflector;
+import lucee.runtime.type.FunctionArgument;
+import lucee.runtime.type.KeyImpl;
+import lucee.runtime.component.Member;
 import lucee.runtime.type.UDF;
 import lucee.runtime.util.JavaProxyUtil;
 import lucee.transformer.bytecode.visitor.ArrayVisitor;
@@ -457,27 +460,15 @@ public final class JavaProxyFactory {
 					// Run the CFML init like `new X()` does — the java-factory path
 					// (ClassUtil.loadInstance on the proxy class) must be equivalent to
 					// new. init's return value is dropped: a ctor returns this, not
-					// whatever init returns. Skipped when the component has no init
-					// (HAS_INIT_FALSE = 2)
-					adapter.loadThis();
-					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
-					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
-					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("hasInit", Type.SHORT_TYPE, new Type[] {}));
-					adapter.push((short) 2);
-					Label noInit = new Label();
-					adapter.visitJumpInsn(Opcodes.IF_ICMPEQ, noInit);
-					adapter.loadThis();
-					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					// Run the CFML init once when it can be called with no args — the
+					// java-factory path (ClassUtil.loadInstance on the proxy class). An
+					// init with params lacking defaults belongs to the factory (it calls
+					// init with its args), so running it here too would double-init
 					adapter.visitVarInsn(Opcodes.ALOAD, 1);
 					adapter.loadThis();
 					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
-					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(ComponentImpl.class).getInternalName());
-					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("getInitKey", Type.getType(lucee.runtime.type.Collection.Key.class), new Type[] {}));
-					adapter.visitInsn(Opcodes.ICONST_0);
-					adapter.visitTypeInsn(Opcodes.ANEWARRAY, Type.getType(Object.class).getInternalName());
-					adapter.invokeInterface(Types.COMPONENT, new org.objectweb.asm.commons.Method("call", Types.OBJECT, new Type[] { Types.PAGE_CONTEXT, Types.COLLECTION_KEY, Types.OBJECT_ARRAY }));
-					adapter.visitInsn(Opcodes.POP); // init's value is dropped
-					adapter.visitLabel(noInit);
+					adapter.invokeStatic(JAVA_SUPER_UTIL,
+							new org.objectweb.asm.commons.Method("callNoArgInit", Types.VOID, new Type[] { Types.PAGE_CONTEXT, Type.getType(Component.class) }));
 
 					// End label
 					adapter.visitLabel(end);
@@ -672,7 +663,7 @@ public final class JavaProxyFactory {
 				// name. Walk them too so a declared-signature delegate overrides them — else the
 				// inherited abstract stays unimplemented and the base's template-method call
 				// (AIEngineSupport.createSession calls the 6-arg) hits AbstractMethodError at invoke.
-				if (javaSuper) for (Class<?> iface : extendz.getInterfaces()) {
+				if (javaSuper) for (Class<?> iface : getBaseInterfaces(extendz)) {
 					_createProxy(cw, cDone, mDone, cfc, iface, classPath);
 				}
 				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
@@ -842,7 +833,8 @@ public final class JavaProxyFactory {
 			GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
 			adapter.loadThis();
 			for (int i = 0; i < typeArgs.length; i++) {
-				adapter.visitVarInsn(typeArgs[i].getOpcode(Opcodes.ILOAD), i + 1);
+				// loadArg tracks local slot widths (long/double take two slots)
+				adapter.loadArg(i);
 			}
 			adapter.visitMethodInsn(Opcodes.INVOKESPECIAL, Type.getType(m.getDeclaringClass()).getInternalName(), m.getName(), Type.getMethodDescriptor(typeRtn, typeArgs), false);
 			adapter.returnValue();
@@ -905,6 +897,19 @@ public final class JavaProxyFactory {
 		return name + "(" + Reflector.getDspMethods(pts) + ")";
 	}
 
+	private static List<Class<?>> getBaseInterfaces(Class<?> base) {
+		List<Class<?>> list = new ArrayList<Class<?>>();
+		if (base == null) return list;
+		// interfaces inherited from a superclass of the base are part of the contract too
+		for (Class<?> c = base; c != null && c != Object.class; c = c.getSuperclass()) {
+			for (Class<?> iface: c.getInterfaces()) {
+				if (!list.contains(iface)) list.add(iface);
+			}
+		}
+		return list;
+	}
+
+
 	// keys the interface loop will emit: the declared signature must own the slot, so the
 	// cfml-first bridge skips them. Mirrors the loop's decisions — Component protocol delegates
 	// stay out of the race (a CFC member named after a protocol method wins), statics are
@@ -917,7 +922,7 @@ public final class JavaProxyFactory {
 		Class<?> base = getJavaSuper( cfc );
 		// extends-only wrapper: the base's interfaces are part of the contract too — claim their
 		// abstract slots so the cfml-first bridge yields them to the declared-signature delegate
-		if ( base != null ) Collections.addAll( all, base.getInterfaces() );
+		if ( base != null ) for ( Class<?> iface: getBaseInterfaces( base ) ) all.add( iface );
 		for ( Class<?> clazz: all ) {
 			if (clazz == Component.class) continue;
 			for (Method m: clazz.getMethods()) {
@@ -992,6 +997,15 @@ public final class JavaProxyFactory {
 		}
 	}
 
+	private static boolean hasCfcMember(Component cfc, String name, int arity) {
+		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
+		Member m = cfci.getMember(ComponentImpl.ACCESS_PUBLIC, KeyImpl.init(name), false, false);
+		if (!(m instanceof UDF)) return false;
+		FunctionArgument[] fa = ((UDF) m).getFunctionArguments();
+		return arity <= fa.length;
+	}
+
+
 	private static void _createProxy(ClassWriter cw, Set<Class> cDone, Map<String, Class> mDone, Component cfc, Class clazz, String className) throws IOException {
 		if (cDone.contains(clazz)) return;
 
@@ -1016,9 +1030,12 @@ public final class JavaProxyFactory {
 			// default methods are left to the JVM: the proxy does not override them, so the
 			// interface default resolves on the instance — a CFC delegate here would loop back
 			// through onMissingMethod (the CFC does not serve the name)
-			if (method.isDefault()) continue;
 			String name = method.getName();
 			Class<?>[] pts = method.getParameterTypes();
+			// default methods stay with the JVM unless the CFC explicitly defines the name: an
+			// unimplemented default must not be bridged (it would loop through onMissingMethod
+			// back to the default), but a CFC override owns the declared slot
+			if (method.isDefault() && !hasCfcMember(cfc, name, pts.length)) continue;
 			if (protocol && "call".equals(name)) {
 				_createMethodJavaSuper(cw, mDone, new SimpleMethodReflect(method), className, pts.length == 3 ? (pts[1] == String.class ? 1 : 2) : 0);
 				continue;

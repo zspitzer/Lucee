@@ -17,6 +17,10 @@ import lucee.runtime.ComponentImpl;
 import lucee.runtime.PageContext;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.component.Member;
+import lucee.runtime.type.FunctionArgument;
+import lucee.runtime.type.UDF;
+import lucee.runtime.type.util.KeyConstants;
 import lucee.runtime.op.Caster;
 import lucee.runtime.op.Decision;
 import lucee.runtime.type.Collection.Key;
@@ -29,6 +33,24 @@ import lucee.runtime.type.KeyImpl;
 public final class JavaSuperUtil {
 
 	private static final int MAX_SCORE = 100;
+
+	/**
+	 * Java-factory path (ClassUtil.loadInstance on the generated proxy): run the CFML init once
+	 * when it can be called with no arguments (no params, or every param has a default). An init
+	 * with params lacking defaults belongs to the factory that has the args (AIEngineFactory calls
+	 * init itself) — running it here too would double-init.
+	 */
+	public static void callNoArgInit(PageContext pc, Component cfc) throws PageException {
+		if (!(cfc instanceof ComponentImpl)) return;
+		Member m = ((ComponentImpl) cfc).getMember(ComponentImpl.ACCESS_PUBLIC, KeyConstants._init, false, false);
+		if (!(m instanceof UDF)) return;
+		FunctionArgument[] fa = ((UDF) m).getFunctionArguments();
+		if (fa != null) for (FunctionArgument a: fa) {
+			if (a.getDefaultType() == FunctionArgument.DEFAULT_TYPE_NULL) return;
+		}
+		cfc.call(pc, KeyConstants._init, new Object[0]);
+	}
+
 
 	public static Object call(PageContext pc, Component inner, Object proxy, Key name, Object[] args, int access) throws PageException {
 		Method m = findBaseMethod(proxy, name.getString(), args);
@@ -53,11 +75,15 @@ public final class JavaSuperUtil {
 	public static Method findDefaultMethod(Object component, String name, Object[] args) {
 		final Object[] fargs = args;
 		List<Method> candidates = new ArrayList<Method>();
-		for (Class<?> iface: component.getClass().getInterfaces()) {
-			for (Method m: iface.getMethods()) {
-				if (!m.isDefault() || !m.getName().equalsIgnoreCase(name)) continue;
-				if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
-				candidates.add(m);
+		// walk the proxy class hierarchy (not only its direct interfaces): a java-extends base's
+		// interfaces are inherited, and their default methods are served the same way
+		for (Class<?> c = component.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+			for (Class<?> iface: c.getInterfaces()) {
+				for (Method m: iface.getMethods()) {
+					if (!m.isDefault() || !m.getName().equalsIgnoreCase(name)) continue;
+					if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+					candidates.add(m);
+				}
 			}
 		}
 		if (candidates.isEmpty()) return null;

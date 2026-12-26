@@ -8,4 +8,8 @@ public interface Greeter {
 		return "wave-default";
 	}
 
+	default String waveTwice() {
+		return wave() + "+" + wave();
+	}
+
 }

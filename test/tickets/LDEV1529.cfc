@@ -160,6 +160,126 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var result = e.getModels( [ "sentinel" ] );
 				expect( arrayLen( result ) ).toBe( 0 );
 			} );
+			it( title="a protected base method with wide primitive params generates a verifiable bridge", body=function( currentSpec ) {
+				var w = new LDEV1529.WideChild();
+				expect( w.callDescribe() ).toBe( "1:2.5:x" );
+				// exercise the generated protected bridge itself
+				var longClass = createObject( "java", "java.lang.Long" ).TYPE;
+				var doubleClass = createObject( "java", "java.lang.Double" ).TYPE;
+				var objClass = createObject( "java", "java.lang.Object" ).getClass();
+				var m = w.getClass().getMethod( "describe", [ longClass, doubleClass, objClass ] );
+				expect( m.invoke( w, [ 1, 2.5, "x" ] ) ).toBe( "1:2.5:x" );
+			} );
+
+			it( title="a CFML function overrides a default interface method java-side", body=function( currentSpec ) {
+				var g = new LDEV1529.GreeterOverrideChild();
+				// the java-side invokeinterface: waveTwice's default body calls Greeter.wave()
+				// on the proxy, so the CFC override must own the slot the JVM dispatches to
+				expect( g.waveTwice() ).toBe( "cfc-wave+cfc-wave" );
+			} );
+
+			it( title="a default method from the java base's interfaces resolves from CFML", body=function( currentSpec ) {
+				var l = new LDEV1529.AbstractListChild();
+				expect( isInstanceOf( l.spliterator(), "java.util.Spliterator" ) ).toBeTrue();
+			} );
+
+
+			it( title="strict ctor fit: exact and widening pick the base ctor, coercion rejects", body=function( currentSpec ) {
+				expect( new LDEV1529.StrictChild( "x" ).getSelected() ).toBe( "string" );
+				expect( new LDEV1529.StrictChild( 5 ).getSelected() ).toBe( "long" );
+				expect( new LDEV1529.StrictChild( 5.5 ).getSelected() ).toBe( "double" );
+				expect( new LDEV1529.LongOnlyChild( 5 ).which() ).toBe( "long" );
+				// CFML integer is a Long: it fits int by the ruling
+				expect( isInstanceOf( new LDEV1529.IntOnlyChild( 5 ), "lucee.test.ldev1529.IntOnlyBase" ) ).toBeTrue();
+				var msg = "";
+				try {
+					new LDEV1529.IntOnlyChild( "5" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "constructor", msg ) > 0 ).toBeTrue();
+				msg = "";
+				try {
+					new LDEV1529.FloatOnlyChild( 1.5 );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				// double -> float is narrowing: rejected
+				expect( findNoCase( "constructor", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="a base with only private ctors fails loud", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.PrivateCtorChild();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "no public or protected constructor", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="extends java.lang.Object is rejected", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.ObjectBaseChild();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "not a valid base", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="overriding a public final base method fails loud at load", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.FinalCollisionChild();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( findNoCase( "final method", msg ) > 0 ).toBeTrue();
+				expect( findNoCase( "ping", msg ) > 0 ).toBeTrue();
+			} );
+
+			it( title="getClass keeps its fallback when an onMissingMethod net exists", body=function( currentSpec ) {
+				var c = new LDEV1529.NetChild();
+				expect( c.getClass().getSuperclass().getName() ).toBe( "java.util.ArrayList" );
+				expect( findNoCase( "caught-by-net", c.getClass().getName() ) ).toBe( 0 );
+				expect( c.nosuch() ).toBe( "caught-by-net:nosuch" );
+			} );
+
+			it( title="arr[1] stays a member get, not get(0)", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				expect( arr.get( 0 ) ).toBe( "seed" );
+				expect( arr[ 1 ] ?: "no-member" ).toBe( "no-member" );
+			} );
+
+			it( title="the implements attribute accepts the java: prefix", body=function( currentSpec ) {
+				var p = new LDEV1529.PrefixImplementsChild();
+				expect( isInstanceOf( p, "java.util.RandomAccess" ) ).toBeTrue();
+			} );
+
+			it( title="an abstract interface method inherited from the base's superclass is served java-side", body=function( currentSpec ) {
+				var c = new LDEV1529.InheritedIfaceChild();
+				expect( c.callGo() ).toBe( "cfc-go" );
+			} );
+
+
+			it( title="base dispatch and null args work under full null support", body=function( currentSpec ) {
+				var r = withFns( function() {
+					var arr = new LDEV1529.ArrayListChild();
+					arr.add( nullValue() );
+					return { size: arr.size(), last: arr.get( 1 ), myMethod: arr.myMethod() };
+				} );
+				expect( r.size ).toBe( 2 );
+				expect( isNull( r.last ) ).toBeTrue();
+				expect( r.myMethod ).toBe( "cfml-side:default" );
+			} );
+
+
 		} );
 
 		describe( "LDEV-1529 A4: this binding and java surface", function() {
@@ -237,6 +357,20 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			} );
 
 		} );
+	}
+
+	function afterAll() {
+		application action="update" nullSupport=false;
+	}
+
+	private any function withFns( required function body ) {
+		application action="update" nullSupport=true;
+		try {
+			return arguments.body();
+		}
+		finally {
+			application action="update" nullSupport=false;
+		}
 	}
 
 }

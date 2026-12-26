@@ -962,7 +962,13 @@ public final class UndefinedImpl extends StructSupport implements Undefined, Obj
 		// java-extends: an unqualified call may be a base method — Java resolves it on
 		// this; positional only, named-arg calls fall through to the normal error
 		if (_args != null) {
-			Object thisScope = ((PageContextImpl) pc).us(KeyConstants._THIS);
+			Object thisScope = null;
+			try {
+				thisScope = ((PageContextImpl) pc).us(KeyConstants._THIS);
+			}
+			catch (PageException pe) {
+				// plain template/request: no this scope to resolve against
+			}
 			if (thisScope instanceof ComponentImpl) {
 				ComponentImpl cfc = (ComponentImpl) thisScope;
 				if (cfc.hasJavaContract(pc)) {
