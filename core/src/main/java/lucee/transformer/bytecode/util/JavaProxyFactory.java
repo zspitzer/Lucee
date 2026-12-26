@@ -104,6 +104,7 @@ public final class JavaProxyFactory {
 			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.COLLECTION_KEY, Types.OBJECT_ARRAY, Type.getType(int.class) });
 	private static final org.objectweb.asm.commons.Method JAVA_SUPER_UTIL_CALL_STR = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
 			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.STRING, Types.OBJECT_ARRAY });
+
 	private static final org.objectweb.asm.commons.Method JAVA_SUPER_UTIL_CALL_KEY = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
 			new Type[] { Types.PAGE_CONTEXT, Types.COMPONENT, Type.getType(Object.class), Types.COLLECTION_KEY, Types.OBJECT_ARRAY });
 
@@ -765,9 +766,9 @@ public final class JavaProxyFactory {
 
 		org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(src.getName(), typeRtn, typeArgs);
 		GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
-		// JavaSuperUtil.call(pc, this.cfc, this, name, args, access)
+		// Objects.call(PageContext,Key,Object[]) and Component.call(PageContext,String,Object[]) are the
+		// 3-param shapes (variant 2/1); Component.call(PageContext,int,Key,Object[]) is the 4-param one
 		if (variant > 0) {
-			// JavaSuperUtil.call(pc, this.cfc, this, name, args)
 			adapter.loadArg(0);
 			adapter.visitVarInsn(Opcodes.ALOAD, 0);
 			adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
@@ -777,7 +778,6 @@ public final class JavaProxyFactory {
 			adapter.invokeStatic(JAVA_SUPER_UTIL, variant == 1 ? JAVA_SUPER_UTIL_CALL_STR : JAVA_SUPER_UTIL_CALL_KEY);
 		}
 		else {
-			// JavaSuperUtil.call(pc, this.cfc, this, name, args, access)
 			adapter.loadArg(0);
 			adapter.visitVarInsn(Opcodes.ALOAD, 0);
 			adapter.visitFieldInsn(Opcodes.GETFIELD, className, "cfc", COMPONENT_NAME);
@@ -853,15 +853,6 @@ public final class JavaProxyFactory {
 		return false;
 	}
 
-	private static boolean finalBaseMethod(Component cfc, String name, Class<?>[] pts) {
-		Class<?> base = getJavaSuper(cfc);
-		if (base == null) return false;
-		for (Method m: getBaseMethods(base)) {
-			if (!Modifier.isFinal(m.getModifiers())) continue;
-			if (m.getName().equals(name) && Arrays.equals(m.getParameterTypes(), pts)) return true;
-		}
-		return false;
-	}
 
 	private static Method findBaseOverride(Component cfc, final String name, int arity) {
 		Class<?> base = getJavaSuper(cfc);
@@ -889,8 +880,7 @@ public final class JavaProxyFactory {
 	}
 
 	private static boolean isObjectMethod(String name) {
-		return "toString".equals(name) || "hashCode".equals(name) || "equals".equals(name) || "getClass".equals(name) || "clone".equals(name) || "finalize".equals(name) || "notify".equals(name)
-				|| "notifyAll".equals(name) || "wait".equals(name);
+		return JavaSuperUtil.isObjectMethod(name);
 	}
 
 	private static String methodKey(String name, Class<?>[] pts) {

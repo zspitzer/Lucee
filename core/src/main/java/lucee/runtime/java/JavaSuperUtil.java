@@ -9,7 +9,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 import lucee.commons.lang.ExceptionUtil;
 import lucee.runtime.Component;
@@ -33,6 +38,56 @@ import lucee.runtime.type.KeyImpl;
 public final class JavaSuperUtil {
 
 	private static final int MAX_SCORE = 100;
+
+
+	// per-class method tables: reflection is static per class, only the args-dependent scoring is
+	// per call (ClassValue keeps the cache weigth-free for classloader disposal)
+	private static final ClassValue<Map<String, List<Method>>> BASE_METHODS = new ClassValue<Map<String, List<Method>>>() {
+		@Override
+		protected Map<String, List<Method>> computeValue(Class<?> base) {
+			Map<String, List<Method>> map = new HashMap<String, List<Method>>();
+			// subclass view: public + protected up the hierarchy — getMethods() is public-only and
+			// hides protected, which the generated proxy (a subclass) may legally invoke
+			for (Class<?> c = base; c != null && c != Object.class; c = c.getSuperclass()) {
+				for (Method m: c.getDeclaredMethods()) {
+					int mod = m.getModifiers();
+					if (Modifier.isStatic(mod)) continue;
+					// an abstract base method cannot be invoked — the base cannot serve it, so the
+					// component's own handling (onMissingMethod, then the function error) sees the name
+					if (Modifier.isAbstract(mod)) continue;
+					if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
+					if (isObjectGuard(m)) continue;
+					String key = m.getName().toLowerCase(Locale.ENGLISH);
+					List<Method> list = map.get(key);
+					if (list == null) map.put(key, list = new ArrayList<Method>());
+					list.add(m);
+				}
+			}
+			return map;
+		}
+	};
+
+	private static final ClassValue<List<Method>> DEFAULT_METHODS = new ClassValue<List<Method>>() {
+		@Override
+		protected List<Method> computeValue(Class<?> proxyClass) {
+			List<Method> list = new ArrayList<Method>();
+			Set<Class<?>> seen = new HashSet<Class<?>>();
+			// walk the proxy class hierarchy (not only its direct interfaces): a java-extends base's
+			// interfaces are inherited, and their default methods are served the same way
+			for (Class<?> c = proxyClass; c != null && c != Object.class; c = c.getSuperclass()) {
+				for (Class<?> iface: c.getInterfaces()) collectDefaultMethods(iface, list, seen);
+			}
+			return list;
+		}
+	};
+
+	private static void collectDefaultMethods(Class<?> iface, List<Method> list, Set<Class<?>> seen) {
+		if (!seen.add(iface)) return;
+		for (Method m: iface.getMethods()) {
+			if (m.isDefault()) list.add(m);
+		}
+		for (Class<?> parent: iface.getInterfaces()) collectDefaultMethods(parent, list, seen);
+	}
 
 	/**
 	 * Java-factory path (ClassUtil.loadInstance on the generated proxy): run the CFML init once
@@ -75,16 +130,12 @@ public final class JavaSuperUtil {
 	public static Method findDefaultMethod(Object component, String name, Object[] args) {
 		final Object[] fargs = args;
 		List<Method> candidates = new ArrayList<Method>();
-		// walk the proxy class hierarchy (not only its direct interfaces): a java-extends base's
-		// interfaces are inherited, and their default methods are served the same way
-		for (Class<?> c = component.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-			for (Class<?> iface: c.getInterfaces()) {
-				for (Method m: iface.getMethods()) {
-					if (!m.isDefault() || !m.getName().equalsIgnoreCase(name)) continue;
-					if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
-					candidates.add(m);
-				}
-			}
+		// defaults inherited from the base's interfaces are served the same way; the table is
+		// cached per proxy class, args-dependent scoring stays per call
+		for (Method m: DEFAULT_METHODS.get(component.getClass())) {
+			if (!m.getName().equalsIgnoreCase(name)) continue;
+			if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+			candidates.add(m);
 		}
 		if (candidates.isEmpty()) return null;
 		Collections.sort(candidates, new Comparator<Method>() {
@@ -126,23 +177,15 @@ public final class JavaSuperUtil {
 	private static Method resolve(Class<?> base, String name, Object[] args) {
 		final String fname = name;
 		final Object[] fargs = args;
-		List<Method> candidates = new ArrayList<Method>();
-		// subclass view: public + protected up the hierarchy — getMethods() is public-only and
-		// hides protected, which the generated proxy (a subclass) may legally invoke
-		for (Class<?> c = base; c != null && c != Object.class; c = c.getSuperclass()) {
-			for (Method m: c.getDeclaredMethods()) {
-				int mod = m.getModifiers();
-				if (Modifier.isStatic(mod)) continue;
-				// an abstract base method cannot be invoked — the base cannot serve it, so the
-				// component's own handling (onMissingMethod, then the function error) sees the name
-				if (Modifier.isAbstract(mod)) continue;
-				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
-				if (!m.getName().equalsIgnoreCase(name)) continue;
-				if (isObjectGuard(m)) continue;
-				if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
-				if (!Modifier.isPublic(mod)) m.setAccessible(true);
-				candidates.add(m);
-			}
+		List<Method> all = BASE_METHODS.get(base).get(name.toLowerCase(Locale.ENGLISH));
+		if (all == null || all.isEmpty()) return null;
+		List<Method> candidates = new ArrayList<Method>(all.size());
+		for (Method m: all) {
+			if (!m.getName().equalsIgnoreCase(name)) continue;
+			if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
+
+			if (!Modifier.isPublic(m.getModifiers())) m.setAccessible(true);
+			candidates.add(m);
 		}
 		if (candidates.isEmpty()) return null;
 		Collections.sort(candidates, new Comparator<Method>() {
@@ -164,9 +207,15 @@ public final class JavaSuperUtil {
 	}
 
 	private static boolean isObjectGuard(Method m) {
-		if (m.getDeclaringClass() != Object.class) return false;
-		String n = m.getName();
-		return "wait".equals(n) || "notify".equals(n) || "notifyAll".equals(n) || "finalize".equals(n) || "clone".equals(n);
+		return m.getDeclaringClass() == Object.class && isObjectMethod(m.getName());
+	}
+
+	/**
+	 * Object-protocol member names the java/CFML dispatch never shadows.
+	 */
+	public static boolean isObjectMethod(String name) {
+		return "toString".equals(name) || "hashCode".equals(name) || "equals".equals(name) || "getClass".equals(name) || "clone".equals(name) || "finalize".equals(name)
+				|| "notify".equals(name) || "notifyAll".equals(name) || "wait".equals(name);
 	}
 
 	private static int compareSpecificity(Class<?>[] a, Class<?>[] b) {

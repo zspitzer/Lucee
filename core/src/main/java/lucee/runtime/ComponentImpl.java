@@ -158,6 +158,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private ComponentPageImpl cp;
 	private Class<?> javaSuperClass;
 	private transient Object javaProxy;
+
+	private Boolean hasJavaContractCache;
 	private ComponentScope scope;
 
 	// for all the same
@@ -876,14 +878,27 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	public boolean hasJavaContract(PageContext pc) {
 		if (getJavaSuperClass() != null) return true;
-		Struct md = null;
-		try { md = getMetaData(pc); }
-		catch (PageException pe) {}
-		return md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
+		Boolean r = hasJavaContractCache;
+		if (r == null) {
+			Struct md = null;
+			try {
+				md = getMetaData(pc);
+			}
+			catch (PageException pe) {}
+			r = md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
+			hasJavaContractCache = r;
+		}
+		return r.booleanValue();
 	}
 
 
 	public Object onMissingMethod(PageContext pc, int access, Member member, String name, Object _args[], Struct _namedArgs, boolean superAccess) throws PageException {
+		// Object-protocol names are never swallowed by onMissingMethod — getClass keeps its
+		// built-in fallback even when a net exists
+		if (KeyConstants._getClass.equals(name)) {
+			return Reflector.componentToClass(pc, this).getClass();
+		}
+
 		// java-extends: a base method serving this call wins over onMissingMethod — is-a must hold
 		// for names the base really serves; abstract bases dispatch virtually onto the wrapper's
 		// delegates, so unimplemented names still land here
@@ -895,12 +910,6 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 				if (m == null) m = JavaSuperUtil.findDefaultMethod(proxy, name, _args);
 				if (m != null) return JavaSuperUtil.invokeBaseMethod(m, proxy, _args);
 			}
-		}
-
-		// Object-protocol names are never swallowed by onMissingMethod — getClass keeps its
-		// built-in fallback even when a net exists
-		if (KeyConstants._getClass.equals(name)) {
-			return Reflector.componentToClass(pc, this).getClass();
 		}
 
 		Member ommm = access == -1 ? getMember(pc, KeyConstants._onmissingmethod, false, superAccess) : getMember(access, KeyConstants._onmissingmethod, false, superAccess);
