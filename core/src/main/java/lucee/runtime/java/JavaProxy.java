@@ -18,6 +18,8 @@
  **/
 package lucee.runtime.java;
 
+import java.lang.reflect.Modifier;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Iterator;
@@ -29,6 +31,7 @@ import lucee.runtime.Component;
 import lucee.runtime.PageContext;
 import lucee.runtime.config.ConfigWeb;
 import lucee.runtime.engine.ThreadLocalPageContext;
+import lucee.runtime.exp.PageExceptionImpl;
 import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.exp.PageRuntimeException;
@@ -60,6 +63,15 @@ public final class JavaProxy {
 	 * return type while the PageContext is still alive
 	 */
 	public static Object call(ConfigWeb config, Component cfc, String methodName, Class<?> rtn, Object[] arguments) {
+		return call(config, cfc, methodName, rtn, null, arguments);
+	}
+
+	/**
+	 * called by the generated proxy: converts the result to the declared return type and unwraps a
+	 * CFML throw to a throwable from the method's declared throws clause (legacy PageRuntimeException
+	 * when declaredThrows is null — closures/old call shape)
+	 */
+	public static Object call(ConfigWeb config, Component cfc, String methodName, Class<?> rtn, Class<?>[] declaredThrows, Object[] arguments) {
 		boolean unregister = false;
 		PageContext pc = null;
 		try {
@@ -70,7 +82,14 @@ public final class JavaProxy {
 				unregister = true;
 				pc.addPageSource(cfc.getPageSource(), true);
 			}
-			Object value = cfc.call(pc, methodName, arguments);
+			Object value;
+			try {
+				value = cfc.call(pc, methodName, arguments);
+			}
+			catch (PageException pe) {
+				throwOrWrap(cfc, methodName, pe, declaredThrows);
+				return null;
+			}
 			if (rtn == null) return value;
 			return toReturnType(pc, value, rtn, "function [" + methodName + "] of component [" + cfc.getAbsName() + "]", methodName);
 		}
@@ -80,6 +99,72 @@ public final class JavaProxy {
 		finally {
 			if (unregister) config.getFactory().releaseLuceePageContext(pc, true);
 		}
+	}
+
+	private static void throwOrWrap(Component cfc, String methodName, PageException pe, Class<?>[] declaredThrows) {
+		if (declaredThrows == null) throw new PageRuntimeException(pe);
+
+		String source = "function [" + methodName + "] of component [" + cfc.getAbsName() + "]";
+		// 1. a real Throwable in the cause chain matching a declared type
+		Throwable t = pe;
+		for (int depth = 0; t != null && depth < 32; depth++, t = t.getCause()) {
+			for (Class<?> d: declaredThrows) {
+				if (d.isInstance(t)) sneakyThrow(t);
+			}
+		}
+		// 2. a CFML label naming a declared class: throw(type="java.io.IOException")
+		String type = pe instanceof PageExceptionImpl ? ((PageExceptionImpl) pe).getCustomTypeAsString() : pe.getClass().getName();
+		if (type != null) {
+			for (Class<?> d: declaredThrows) {
+				if (d.getName().equals(type)) {
+					Throwable synth = synthesize(d, pe);
+					if (synth != null) sneakyThrow(synth);
+				}
+			}
+		}
+		throw new UndeclaredThrowableException(pe,
+				source + " threw [" + type + ": " + pe.getMessage() + "], which is not one of the declared throws " + declaredNames(declaredThrows));
+	}
+
+	private static Throwable synthesize(Class<?> declared, PageException pe) {
+		if (!Throwable.class.isAssignableFrom(declared) || declared.isInterface() || Modifier.isAbstract(declared.getModifiers())) return null;
+		try {
+			java.lang.reflect.Constructor<?> c = declared.getConstructor(String.class);
+			Throwable t = (Throwable) c.newInstance(pe.getMessage());
+			if (t.getCause() == null) initCauseQuietly(t, pe);
+			return t;
+		}
+		catch (Throwable first) {}
+		try {
+			Throwable t = (Throwable) declared.getDeclaredConstructor().newInstance();
+			initCauseQuietly(t, pe);
+			return t;
+		}
+		catch (Throwable second) {
+			return null;
+		}
+	}
+
+	private static void initCauseQuietly(Throwable t, Throwable cause) {
+		try {
+			t.initCause(cause);
+		}
+		catch (Throwable ignore) {}
+	}
+
+	private static String declaredNames(Class<?>[] declaredThrows) {
+		if (declaredThrows.length == 0) return "(none declared)";
+		StringBuilder sb = new StringBuilder("[");
+		for (int i = 0; i < declaredThrows.length; i++) {
+			if (i > 0) sb.append(", ");
+			sb.append(declaredThrows[i].getName());
+		}
+		return sb.append(']').toString();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static <T extends Throwable> void sneakyThrow(Throwable t) throws T {
+		throw (T) t;
 	}
 
 	public static Object call(ConfigWeb config, UDF udf, String methodName, Object[] arguments) {

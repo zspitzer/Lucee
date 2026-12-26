@@ -82,7 +82,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 7;
+	private static final int VERSION = 8;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -111,8 +111,6 @@ public final class JavaProxyFactory {
 
 
 
-	private static final org.objectweb.asm.commons.Method CALL_CFC = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
-			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.STRING, Types.OBJECT_ARRAY });
 	private static final org.objectweb.asm.commons.Method CALL_UDF = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
 			new Type[] { Types.CONFIG_WEB, Types.UDF, Types.STRING, Types.OBJECT_ARRAY });
 	// JavaProxy.call() overloads that also convert the result to the declared return type
@@ -120,6 +118,9 @@ public final class JavaProxyFactory {
 			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.STRING, Types.CLASS, Types.OBJECT_ARRAY });
 	private static final org.objectweb.asm.commons.Method CALL_UDF_RTN = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
 			new Type[] { Types.CONFIG_WEB, Types.UDF, Types.STRING, Types.CLASS, Types.OBJECT_ARRAY });
+
+	private static final org.objectweb.asm.commons.Method CALL_CFC_DECLARED = new org.objectweb.asm.commons.Method("call", Types.OBJECT,
+			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.STRING, Types.CLASS, Types.CLASS_ARRAY, Types.OBJECT_ARRAY });
 
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_0 = new org.objectweb.asm.commons.Method("<init>", Types.VOID, new Type[] {});
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_2 = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
@@ -978,7 +979,7 @@ public final class JavaProxyFactory {
 					if (Modifier.isFinal(baseOverride.getModifiers()))
 						throw new IOException("definition [" + getJavaSuper(cfc).getName() + "] has final method [" + nm + "/" + m.getParameterClasses().length + "] that the component cannot override — remove or rename the CFML function");
 					if (claimed.contains(methodKey(nm, baseOverride.getParameterTypes()))) continue;
-					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType()), className, TYPE_CFC);
+					_createMethod(cw, mDone, new SimpleMethodProvided(nm, baseOverride.getParameterTypes(), baseOverride.getReturnType(), baseOverride.getExceptionTypes()), className, TYPE_CFC);
 					continue;
 				}
 				if (claimed.contains(methodKey(nm, m.getParameterClasses(Object.class)))) continue;
@@ -1075,6 +1076,12 @@ public final class JavaProxyFactory {
 			return method.getReturnType();
 		}
 
+
+		@Override
+		public Class[] getExceptionClasses() {
+			return method.getExceptionTypes();
+		}
+
 		@Override
 		public String getReturnType() {
 			return method.getReturnType().getName();
@@ -1087,10 +1094,13 @@ public final class JavaProxyFactory {
 		private Class[] parameterTypes;
 		private Class returnType;
 
-		public SimpleMethodProvided(String name, Class[] parameterTypes, Class returnType) {
+		private Class[] exceptionClasses;
+
+		public SimpleMethodProvided(String name, Class[] parameterTypes, Class returnType, Class[] exceptionClasses) {
 			this.name = name;
 			this.parameterTypes = parameterTypes;
 			this.returnType = returnType;
+			this.exceptionClasses = exceptionClasses;
 		}
 
 		@Override
@@ -1116,6 +1126,12 @@ public final class JavaProxyFactory {
 		@Override
 		public Class getReturnClass(Class defaultValue) {
 			return returnType;
+		}
+
+
+		@Override
+		public Class[] getExceptionClasses() {
+			return exceptionClasses;
 		}
 
 		@Override
@@ -1161,12 +1177,11 @@ public final class JavaProxyFactory {
 			adapter.checkCast(JAVA_PROXY_UTIL);
 		}
 
-		if (!convertRtn) {
+		if (!convertRtn && type != TYPE_CFC) {
 			adapter.invokeStatic(CFML_ENGINE_FACTORY, GET_INSTANCE);
 			adapter.invokeInterface(CFML_ENGINE, GET_JAVA_PROXY);
-			// adapter.checkCast(type == TYPE_CFC ? JAVA_PROXY_UTIL : JAVA_PROXY_UTIL_IMPL);
 			// the UDF call() only exists on JavaProxyUtilImpl, not on the loader interface
-			if (type != TYPE_CFC) adapter.checkCast(JAVA_PROXY_UTIL_IMPL);
+			adapter.checkCast(JAVA_PROXY_UTIL_IMPL);
 		}
 
 		// Java Proxy.call(cfc,"add",new Object[]{arg0})
@@ -1183,7 +1198,22 @@ public final class JavaProxyFactory {
 		adapter.push(src.getName());
 
 		// declared return type
-		if (convertRtn) adapter.push(typeRtn);
+		if (type == TYPE_CFC) {
+			// declared return type or null (raw CFML value)
+			if (convertRtn) adapter.push(typeRtn);
+			else adapter.visitInsn(Opcodes.ACONST_NULL);
+			// declared throws: the whitelist for unwrapping a CFML throw to a java throwable
+			Class<?>[] exceptions = src.getExceptionClasses();
+			adapter.push(exceptions.length);
+			adapter.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Class");
+			for (int e = 0; e < exceptions.length; e++) {
+				adapter.dup();
+				adapter.push(e);
+				adapter.push(Type.getType(exceptions[e]));
+				adapter.visitInsn(Opcodes.AASTORE);
+			}
+		}
+		else if (convertRtn) adapter.push(typeRtn);
 
 		// arguments (4th argument)
 		ArrayVisitor av = new ArrayVisitor();
@@ -1209,8 +1239,8 @@ public final class JavaProxyFactory {
 			av.visitEndItem(adapter);
 		}
 		av.visitEnd();
-		if (convertRtn) adapter.invokeStatic(JAVA_PROXY, type == TYPE_CFC ? CALL_CFC_RTN : CALL_UDF_RTN);
-		else if (type == TYPE_CFC) adapter.invokeInterface(JAVA_PROXY_UTIL, CALL_CFC);
+		if (type == TYPE_CFC) adapter.invokeStatic(JAVA_PROXY, CALL_CFC_DECLARED);
+		else if (convertRtn) adapter.invokeStatic(JAVA_PROXY, CALL_UDF_RTN);
 		else adapter.invokeVirtual(JAVA_PROXY_UTIL_IMPL, CALL_UDF);
 
 		// CFMLEngineFactory.getInstance().getCastUtil().toBooleanValue(o);

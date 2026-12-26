@@ -13,6 +13,8 @@ public interface SimpleMethod {
 
 	public Class getReturnClass(Class defaultValue);
 
+
+	public Class[] getExceptionClasses();
 	public String getReturnType() throws IOException;
 
 	public String hash();

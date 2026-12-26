@@ -6,6 +6,12 @@ import lucee.commons.digest.HashUtil;
 
 public abstract class SimpleMethodSupport implements SimpleMethod {
 
+
+
+	@Override
+	public Class[] getExceptionClasses() {
+		return new Class[0];
+	}
 	@Override
 	public final String hash() {
 		StringBuilder sb = new StringBuilder().append(getName()).append(';');

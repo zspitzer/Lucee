@@ -280,6 +280,38 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			} );
 
 
+			it( title="a CFML throw(object=IOException) reaches the java caller's catch clause", body=function( currentSpec ) {
+				expect( new LDEV1529.LoaderChild().load( "x" ) ).toBe( "recovered: disk gone" );
+			} );
+
+			it( title="a CFML throw(cause=IOException) unwraps to the declared IOException", body=function( currentSpec ) {
+				expect( new LDEV1529.CauseThrowChild().load( "x" ) ).toBe( "recovered: cause disk gone" );
+			} );
+
+			it( title="a CFML throw(type=java.io.IOException) unwraps when the method declares IOException", body=function( currentSpec ) {
+				expect( new LDEV1529.TypeThrowChild().load( "x" ) ).toBe( "recovered: type boom" );
+			} );
+
+			it( title="an undeclared CFML throw surfaces as UndeclaredThrowableException naming the source", body=function( currentSpec ) {
+				var r = new LDEV1529.LoaderChild().callRaw( "x" );
+				expect( r ).toInclude( "UndeclaredThrowableException" );
+				expect( r ).toInclude( "raw" );
+				expect( r ).toInclude( "Application" );
+			} );
+
+			it( title="an interface method's declared throws unwraps too (implementsJava delegate)", body=function( currentSpec ) {
+				var p = createDynamicProxy( new LDEV1529.CloseableChild(), [ "java.io.Closeable" ] );
+				var type = "";
+				try {
+					p.close();
+				}
+				catch ( any e ) {
+					type = e.type ?: "";
+				}
+				expect( type ).toBe( "java.io.IOException" );
+			} );
+
+
 		} );
 
 		describe( "LDEV-1529 A4: this binding and java surface", function() {
