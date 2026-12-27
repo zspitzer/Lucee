@@ -638,6 +638,41 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 					expect( findNoCase( "caught-by-net", msg ) > 0 ).toBeTrue();
 				} );
 
+				it( title="a base template calling an unimplemented abstract method reaches the net java-side", body=function( currentSpec ) {
+					var c = new LDEV1529.AbstractChild();
+					expect( c.run() ).toBe( "caught-by-net:doWork" );
+				} );
+
+				it( title="an unimplemented protected abstract method routes to the net from a base template", body=function( currentSpec ) {
+					var c = new LDEV1529.LoaderNetChild();
+					expect( c.load( "k" ) ).toBe( "net:read" );
+					expect( c.callRaw( "k" ) ).toBe( "net:raw" );
+				} );
+
+				it( title="an unimplemented abstract base method with no net fails as the CFML miss, not AME", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						new LDEV1529.AbstractNoNetChild().run();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( findNoCase( "AbstractMethodError", msg ) ).toBe( 0 );
+					expect( findNoCase( "doWork", msg ) > 0 ).toBeTrue();
+				} );
+
+				it( title="a package-private abstract base method fails loud at wrapper creation", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						new LDEV1529.PkgAbstractChild();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( msg ).toInclude( "package-private abstract method" );
+					expect( msg ).toInclude( "secret/0" );
+				} );
+
 				it( title="an unimplemented default interface method inherits the default", body=function( currentSpec ) {
 					var g = new LDEV1529.GreeterChild();
 					expect( g.wave() ).toBe( "wave-default" );

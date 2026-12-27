@@ -82,7 +82,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 9;
+	private static final int VERSION = 10;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -667,6 +667,10 @@ public final class JavaProxyFactory {
 				if (javaSuper) for (Class<?> iface: getBaseInterfaces(extendz)) {
 					_createProxy(cw, cDone, mDone, cfc, iface, classPath);
 				}
+
+				// abstract methods declared on the base class hierarchy need a concrete slot too:
+				// a CFML-side net is unreachable from Java until the proxy overrides the method
+				if (javaSuper) createAbstractBaseStubs(cw, mDone, extendz, classPath);
 				for (int i = 0; i < interfaces.length; i++) {
 					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
@@ -901,6 +905,24 @@ public final class JavaProxyFactory {
 		}
 		return list;
 	}
+	private static void createAbstractBaseStubs(ClassWriter cw, Map<String, Class> mDone, Class<?> base, String className) throws IOException {
+		Set<String> seen = new HashSet<String>();
+		for (Class<?> c = base; c != null && c != Object.class; c = c.getSuperclass()) {
+			for (Method m: c.getDeclaredMethods()) {
+				int mod = m.getModifiers();
+				if (Modifier.isStatic(mod)) continue;
+				String key = methodKey(m.getName(), m.getParameterTypes()) + ":" + m.getReturnType().getName();
+				if (!seen.add(key)) continue;
+				if (!Modifier.isAbstract(mod)) continue;
+				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod))
+					throw new IOException("definition [" + base.getName() + "] has package-private abstract method [" + m.getName() + "/" + m.getParameterTypes().length
+							+ "] that the component cannot override");
+				_createMethod(cw, mDone, new SimpleMethodReflect(m), className, TYPE_CFC);
+			}
+		}
+	}
+
+
 
 
 	// keys the interface loop will emit: the declared signature must own the slot, so the
