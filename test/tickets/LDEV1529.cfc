@@ -124,6 +124,97 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var arr = new LDEV1529.ArrayListChild();
 				expect( arr.size() ).toBe( 1 );
 			} );
+			it( title="equals is the java base's element-wise contract, not a CFC data walk", body=function( currentSpec ) {
+				var a = new LDEV1529.ArrayListChild();
+				a.spikeName = "left";
+				a.add( "x" );
+				var b = new LDEV1529.ArrayListChild();
+				b.spikeName = "right";
+				b.add( "x" );
+				expect( a.spikeName ).toBe( "left" );
+				expect( b.spikeName ).toBe( "right" );
+				// AbstractList.equals walks base elements; CFC-side state is invisible to it
+				expect( a.equals( b ) ).toBeTrue();
+				b.add( "y" );
+				expect( a.equals( b ) ).toBeFalse();
+			} );
+
+			it( title="stringification needs a String-typed _toString: base toString, missing and any-typed are loud", body=function( currentSpec ) {
+				var list = new LDEV1529.PlainChild();
+				expect( list.toString() ).toBe( "[]" );
+				var msg = "";
+				try {
+					toString( list );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "Can't cast Component [PlainChild] to String" );
+				msg = "";
+				try {
+					var s = "x" & list;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "Can't cast Component [PlainChild] to String" );
+				var anyChild = new LDEV1529.AnyToStringChild();
+				msg = "";
+				try {
+					toString( anyChild );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "Can't cast Component [AnyToStringChild] to String" );
+				var same1 = new LDEV1529.ArrayListChild();
+				var same2 = new LDEV1529.ArrayListChild();
+				expect( same1 == same2 ).toBeTrue();
+			} );
+
+			it( title="a CFC size() override serves the base's abstract int size() java-side", body=function( currentSpec ) {
+				var l = new LDEV1529.AbstractListChild();
+				expect( l.size() ).toBe( 3 );
+				expect( l.getClass().getMethod( "size", [] ).invoke( l, [] ) ).toBe( 3 );
+				expect( l.toString() ).toBe( "[item-0, item-1, item-2]" );
+			} );
+
+			it( title="getBaseAbsName and duplicate keep the java base metadata", body=function( currentSpec ) {
+				var arr = new LDEV1529.ArrayListChild();
+				var m = arr.getClass().getMethod( "getBaseAbsName", [] );
+				expect( m.invoke( arr, [] ) ).toBe( "java:java.util.ArrayList" );
+				var dup = duplicate( arr );
+				var compClass = createObject( "java", "lucee.runtime.ComponentImpl" ).getClass();
+				var dm = compClass.getMethod( "getBaseAbsName", [] );
+				expect( dm.invoke( dup, [] ) ).toBe( "java:java.util.ArrayList" );
+				var sm = compClass.getMethod( "getJavaSuperClass", [] );
+				expect( sm.invoke( dup, [] ).getName() ).toBe( "java.util.ArrayList" );
+				expect( isInstanceOf( dup, "java.util.ArrayList" ) ).toBeTrue();
+			} );
+
+			it( title="named args reach onMissingMethod", body=function( currentSpec ) {
+				var c = new LDEV1529.NamedNetChild();
+				expect( c.nosuch( foo="bar", baz="qux" ) ).toBe( "caught-by-net:nosuch:baz,foo" );
+			} );
+
+			it( title="unqualified base calls resolve positionally; named-arg unqualified base calls fail loud", body=function( currentSpec ) {
+				var c = new LDEV1529.UnqualifiedBaseChild();
+				expect( c.addPositional() ).toBe( 1 );
+				var msg = "";
+				try {
+					c.addNamed();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "No matching function [add] found" );
+			} );
+
+			it( title="maven-scoped javasettings resolve the base class", body=function( currentSpec ) {
+				var f = new LDEV1529.MavenLiqpChild();
+				expect( f.getClass().getSuperclass().getName() ).toBe( "liqp.filters.Filter" );
+				expect( f.getName() ).toBe( "b" );
+			} );
 
 			it( title="a CFML member serving an interface contract keeps the declared signature", body=function( currentSpec ) {
 				var c = new LDEV1529.CmpChild();

@@ -82,7 +82,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 8;
+	private static final int VERSION = 9;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -658,15 +658,17 @@ public final class JavaProxyFactory {
 				// cfml-first only for java-extends wrappers: bridge the CFC's own members before the
 				// interface delegates so a CFC function named after a base/Component method wins
 				if (javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
-				for (int i = 0; i < interfaces.length; i++) {
-					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
-				}
 				// extends-java: the base's own interfaces carry abstract methods the CFC serves by
 				// name. Walk them too so a declared-signature delegate overrides them — else the
 				// inherited abstract stays unimplemented and the base's template-method call
 				// (AIEngineSupport.createSession calls the 6-arg) hits AbstractMethodError at invoke.
-				if (javaSuper) for (Class<?> iface : getBaseInterfaces(extendz)) {
+				// Before the CFC interfaces: the Component protocol loop would otherwise claim a
+				// shared slot (AbstractList size() -> ComponentImpl.size()) ahead of the base contract.
+				if (javaSuper) for (Class<?> iface: getBaseInterfaces(extendz)) {
 					_createProxy(cw, cDone, mDone, cfc, iface, classPath);
+				}
+				for (int i = 0; i < interfaces.length; i++) {
+					_createProxy(cw, cDone, mDone, cfc, interfaces[i], classPath);
 				}
 				if (!javaSuper) createProxyFromComponentInterface(cl, cw, cDone, mDone, cfc, classPath, interfaces);
 
