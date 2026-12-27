@@ -218,6 +218,114 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( msg ).toInclude( "the Java base [java.util.ArrayList] cannot serve it either" );
 			} );
 
+
+			it( title="statics via :: resolve CFML statics first, then java base fields", body=function( currentSpec ) {
+				expect( LDEV1529.StaticChild::LIMIT ).toBe( 10 );
+				expect( LDEV1529.StaticChild::OPEN ).toBe( "cfml-open" );
+				expect( LDEV1529.StaticChild::WRITABLE ).toBe( "writable" );
+				expect( LDEV1529.StaticChild::PROTECTED_CONST ).toBe( "prot-const" );
+				var name = "WRITABLE";
+				expect( LDEV1529.StaticChild::[ name ] ).toBe( "writable" );
+			} );
+
+			it( title="statics via :: expose public and protected only, miss names the java base", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					var p = LDEV1529.StaticChild::PKG;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "[PKG]" );
+				msg = "";
+				try {
+					var h = LDEV1529.StaticChild::HIDDEN;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "[HIDDEN]" );
+				msg = "";
+				try {
+					var n = LDEV1529.StaticChild::NOSUCH;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "the Java base [lucee.test.ldev1529.StaticBase] cannot serve it either" );
+			} );
+
+			it( title="statics via :: resolve java static getters, methods, and interface statics", body=function( currentSpec ) {
+				expect( LDEV1529.StaticChild::DEFAULT ).toBe( "getter-default" );
+				expect( toString( LDEV1529.StaticChild::parse( "42" ) ) ).toBe( "42" );
+				expect( LDEV1529.StaticChild::protCall() ).toBe( "prot-call" );
+				expect( LDEV1529.StaticChild::clash() ).toBe( "cfml-clash" );
+				expect( LDEV1529.StaticChild::hello() ).toBe( "iface-hello" );
+				expect( LDEV1529.StaticChild::TIMEOUT ).toBe( "30s" );
+			} );
+
+			it( title="statics via :: skip class, instance fields and instance methods", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					var c = LDEV1529.StaticChild::class;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "[class]" );
+				msg = "";
+				try {
+					var f = LDEV1529.StaticChild::instField;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "[instField]" );
+				msg = "";
+				try {
+					var m = LDEV1529.StaticChild::instanceOnly();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "[instanceOnly]" );
+			} );
+
+			it( title="statics via :: resolve implementsJava interface fields and methods", body=function( currentSpec ) {
+				expect( LDEV1529.StaticIfaceChild::TIMEOUT ).toBe( "30s" );
+				expect( LDEV1529.StaticIfaceChild::hello() ).toBe( "iface-hello" );
+			} );
+
+			it( title="statics via :: fall back through a CFML base to its java base", body=function( currentSpec ) {
+				expect( LDEV1529.StaticGrandChild::LIMIT ).toBe( 10 );
+				expect( LDEV1529.StaticGrandChild::WRITABLE ).toBe( "writable" );
+				expect( LDEV1529.StaticGrandChild::parse( "7" ) == 7 ).toBeTrue();
+			} );
+
+			it( title="java statics are read-only through ::", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					LDEV1529.StaticChild::WRITABLE = "changed";
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "WRITABLE" );
+				expect( LDEV1529.StaticChild::WRITABLE ).toBe( "writable" );
+			} );
+
+			it( title="statics via :: are not instance members", body=function( currentSpec ) {
+				var f = new LDEV1529.StaticChild();
+				var msg = "";
+				try {
+					var v = f.WRITABLE;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg.length() > 0 ).toBeTrue();
+			} );
+
 			it( title="getBaseAbsName and duplicate keep the java base metadata", body=function( currentSpec ) {
 				var arr = new LDEV1529.ArrayListChild();
 				var m = arr.getClass().getMethod( "getBaseAbsName", [] );

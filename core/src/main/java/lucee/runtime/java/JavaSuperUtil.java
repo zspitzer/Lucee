@@ -37,7 +37,7 @@ import lucee.runtime.type.KeyImpl;
  */
 public final class JavaSuperUtil {
 
-	private static final int MAX_SCORE = 100;
+	static final int MAX_SCORE = 100;
 
 
 	// per-class method tables: reflection is static per class, only the args-dependent scoring is
@@ -218,7 +218,7 @@ public final class JavaSuperUtil {
 				|| "notify".equals(name) || "notifyAll".equals(name) || "wait".equals(name);
 	}
 
-	private static int compareSpecificity(Class<?>[] a, Class<?>[] b) {
+	static int compareSpecificity(Class<?>[] a, Class<?>[] b) {
 		int res = 0;
 		int len = Math.min(a.length, b.length);
 		for (int i = 0; i < len; i++) {
@@ -233,7 +233,7 @@ public final class JavaSuperUtil {
 		return res;
 	}
 
-	private static int score(Class<?>[] pts, boolean varargs, Object[] args) {
+	static int score(Class<?>[] pts, boolean varargs, Object[] args) {
 		if (!varargs) {
 			if (pts.length != args.length) return MAX_SCORE;
 			int s = 0;
@@ -373,7 +373,7 @@ public final class JavaSuperUtil {
 		return MAX_SCORE;
 	}
 
-	private static Object[] convert(Class<?>[] pts, boolean varargs, Object[] args) throws PageException {
+	static Object[] convert(Class<?>[] pts, boolean varargs, Object[] args) throws PageException {
 		if (!varargs) {
 			Object[] out = new Object[pts.length];
 			for (int i = 0; i < pts.length; i++)

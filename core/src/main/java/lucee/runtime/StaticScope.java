@@ -45,6 +45,7 @@ import lucee.runtime.type.Struct;
 import lucee.runtime.type.UDF;
 import lucee.runtime.type.scope.AccessModifier;
 import lucee.runtime.type.scope.Variables;
+import lucee.runtime.java.JavaStaticUtil;
 import lucee.runtime.type.util.KeyConstants;
 import lucee.runtime.type.util.StructSupport;
 
@@ -181,6 +182,8 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 
 		Member m = _get(pc, key, null);
 		if (m != null) return m.getValue();
+		Object jv = _javaGet(pc, key, JavaStaticUtil.NOT_FOUND);
+		if (jv != JavaStaticUtil.NOT_FOUND) return jv;
 		throw notExisting(key);
 	}
 
@@ -194,7 +197,12 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 		if (key.equalsIgnoreCase(KeyConstants._STATIC)) return c.top._static;
 		Member m = _get(pc, key, null);
 		if (m != null) return m.getValue();
-		return defaultValue;
+		try {
+			return _javaGet(pc, key, defaultValue);
+		}
+		catch (PageException pe) {
+			throw new PageRuntimeException(pe);
+		}
 	}
 
 	public Member getMember(PageContext pc, Key key, Member defaultValue) {
@@ -243,6 +251,7 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 		pc = ThreadLocalPageContext.get(pc);
 		Member m = _setIfExists(pc, key, value, dataMemberDefaultAccess, Member.MODIFIER_NONE);
 		if (m != null) return m.getValue();
+		if (c.isInitalized() && _javaExists(pc, key)) throw javaReadOnly(key);
 		// if not exists set to current
 		m = _set(pc, null, key, value, dataMemberDefaultAccess, Member.MODIFIER_NONE);
 		if (m != null) return m.getValue();
@@ -254,6 +263,7 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 		pc = ThreadLocalPageContext.get(pc);
 		Member m = _setIfExists(pc, key, value, access, modifier);
 		if (m != null) return m.getValue();
+		if (c.isInitalized() && _javaExists(pc, key)) throw javaReadOnly(key);
 		// if not exists set to current
 		m = _set(pc, null, key, value, access, modifier);
 		if (m != null) return m.getValue();
@@ -361,6 +371,8 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 		if (udf != null) {
 			return _call(pc, key, udf, null, args);
 		}
+		Object jv = _javaCall(pc, key, args, null, JavaStaticUtil.NOT_FOUND);
+		if (jv != JavaStaticUtil.NOT_FOUND) return jv;
 		throw notExisting(key);
 	}
 
@@ -370,6 +382,8 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 		if (udf != null) {
 			return _call(pc, key, udf, args, null);
 		}
+		Object jv = _javaCall(pc, key, null, args, JavaStaticUtil.NOT_FOUND);
+		if (jv != JavaStaticUtil.NOT_FOUND) return jv;
 		throw notExisting(key);
 	}
 
@@ -569,7 +583,54 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 	private ExpressionException notExisting(Collection.Key key) {
 		ComponentPageImpl cp = cpr.get(null);
 		String cfcName = cp != null ? cp.getComponentName() : "unknown"; // unlikely ever happen
-		return new ExpressionException(ExceptionUtil.similarKeyMessage(this, key.getString(), "static member", "static members", "Component [" + cfcName + "]", true));
+		String msg = ExceptionUtil.similarKeyMessage(this, key.getString(), "static member", "static members", "Component [" + cfcName + "]", true);
+		return new ExpressionException(msg + _javaMissNote());
+	}
+
+	private Object _javaGet(PageContext pc, Collection.Key key, Object defaultValue) throws PageException {
+		for (StaticScope ss = this; ss != null; ss = ss.base) {
+			ComponentImpl jc = ss.c;
+			if (jc == null) continue;
+			Object v = JavaStaticUtil.get(pc, jc, key, JavaStaticUtil.NOT_FOUND);
+			if (v != JavaStaticUtil.NOT_FOUND) return v;
+		}
+		return defaultValue;
+	}
+
+	private Object _javaCall(PageContext pc, Collection.Key key, Object[] args, Struct namedArgs, Object defaultValue) throws PageException {
+		for (StaticScope ss = this; ss != null; ss = ss.base) {
+			ComponentImpl jc = ss.c;
+			if (jc == null) continue;
+			Object v = JavaStaticUtil.invoke(pc, jc, key, args, namedArgs, JavaStaticUtil.NOT_FOUND);
+			if (v != JavaStaticUtil.NOT_FOUND) return v;
+		}
+		return defaultValue;
+	}
+
+	private boolean _javaExists(PageContext pc, Collection.Key key) {
+		for (StaticScope ss = this; ss != null; ss = ss.base) {
+			ComponentImpl jc = ss.c;
+			if (jc == null) continue;
+			if (JavaStaticUtil.exists(pc, jc, key)) return true;
+		}
+		return false;
+	}
+
+	private String _javaMissNote() {
+		PageContext pc = ThreadLocalPageContext.get();
+		for (StaticScope ss = this; ss != null; ss = ss.base) {
+			ComponentImpl jc = ss.c;
+			if (jc == null) continue;
+			String note = JavaStaticUtil.missNote(pc, jc);
+			if (note != null && note.length() > 0) return note;
+		}
+		return "";
+	}
+
+	private ExpressionException javaReadOnly(Collection.Key key) {
+		ComponentPageImpl cp = cpr.get(null);
+		String cfcName = cp != null ? cp.getComponentName() : "unknown";
+		return new ExpressionException("Java static member [" + key.getString() + "] of component [" + cfcName + "] is read-only from CFML");
 	}
 
 	public long index() {
