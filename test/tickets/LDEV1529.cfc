@@ -187,6 +187,25 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( copy.isSame( c ) ).toBeTrue();
 			} );
 
+			it( title="secondary conversions return the same bound wrapper per contract", body=function( currentSpec ) {
+				var sys = createObject( "java", "java.lang.System" );
+				var arr = new LDEV1529.ArrayListChild();
+				var r1 = createDynamicProxy( arr, [ "java.lang.Runnable" ] );
+				var r2 = createDynamicProxy( arr, [ "java.lang.Runnable" ] );
+				expect( sys.identityHashCode( r1 ) == sys.identityHashCode( r2 ) ).toBeTrue();
+				expect( sys.identityHashCode( r1 ) == sys.identityHashCode( arr ) ).toBeFalse();
+				var serial = createDynamicProxy( arr, [ "java.io.Serializable" ] );
+				expect( sys.identityHashCode( serial ) == sys.identityHashCode( arr ) ).toBeTrue();
+				var c = new LDEV1529.CloseableChild();
+				var cl1 = createDynamicProxy( c, [ "java.io.Closeable" ] );
+				var cl2 = createDynamicProxy( c, [ "java.io.Closeable" ] );
+				expect( sys.identityHashCode( cl1 ) == sys.identityHashCode( cl2 ) ).toBeTrue();
+				var run1 = createDynamicProxy( c, [ "java.lang.Runnable" ] );
+				var run2 = createDynamicProxy( c, [ "java.lang.Runnable" ] );
+				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( run2 ) ).toBeTrue();
+				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( cl1 ) ).toBeFalse();
+			} );
+
 			it( title="dispatch-not-found error names the java base and the arity tried", body=function( currentSpec ) {
 				var p = new LDEV1529.PlainChild();
 				var msg = "";

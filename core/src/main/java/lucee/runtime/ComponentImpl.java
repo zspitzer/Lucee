@@ -158,6 +158,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private ComponentPageImpl cp;
 	private Class<?> javaSuperClass;
 	private transient Object javaProxy;
+	private transient Object[] extraJavaProxies;
 
 	private Boolean hasJavaContractCache;
 	private ComponentScope scope;
@@ -537,6 +538,14 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	public void setJavaProxy(Object javaProxy) {
 		this.javaProxy = javaProxy;
+	}
+
+	public Object[] getExtraJavaProxies() {
+		return extraJavaProxies;
+	}
+
+	public void setExtraJavaProxies(Object[] extraJavaProxies) {
+		this.extraJavaProxies = extraJavaProxies;
 	}
 
 
@@ -3068,6 +3077,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		this.pageSource = other.pageSource;
 		this.javaSuperClass = other.javaSuperClass;
 		this.javaProxy = null;
+		this.extraJavaProxies = null;
 		// this.constructorUDFs=other.constructorUDFs;
 		this.dataMemberDefaultAccess = other.dataMemberDefaultAccess;
 		this.absFin = other.absFin;

@@ -535,15 +535,40 @@ public final class Reflector {
 		boolean fits = trgClass == null || trgClass.isInstance(src);
 		if ((src instanceof ComponentProxy || trgClass != null) && fits && allInterfaces(interfaces, src)) return src;
 		if (inner instanceof ComponentImpl) {
-			Object cached = ((ComponentImpl) inner).getJavaProxy();
+			ComponentImpl ci = (ComponentImpl) inner;
+			synchronized (ci) {
+				return componentToClass(pc, rating, inner, trgClass, interfaces, ci);
+			}
+		}
+		return componentToClass(pc, rating, inner, trgClass, interfaces, null);
+	}
+
+	private static Object componentToClass(PageContext pc, RefInteger rating, Component inner, Class trgClass, Class<?>[] interfaces, ComponentImpl ci) throws PageException {
+		if (ci != null) {
+			Object cached = ci.getJavaProxy();
 			if (cached instanceof Component && (trgClass == null || trgClass.isInstance(cached)) && allInterfaces(interfaces, cached)) return cached;
+			Object[] extra = ci.getExtraJavaProxies();
+			if (extra != null) {
+				for (Object o: extra) {
+					if ((trgClass == null || trgClass.isInstance(o)) && allInterfaces(interfaces, o)) return o;
+				}
+			}
 		}
 		try {
 			JavaAnnotation ja = getJavaAnnotation(pc, trgClass != null ? trgClass.getClassLoader() : SystemUtil.getCoreClassLoader(), inner);
 			Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
-			if (_extends == null && inner instanceof ComponentImpl) _extends = ((ComponentImpl) inner).getJavaSuperClass();
+			if (_extends == null && ci != null) _extends = ci.getJavaSuperClass();
 			Object proxy = JavaProxyFactory.createProxy(pc, inner, _extends, merge(extractImplements(pc, inner, ja, trgClass, rating), interfaces));
-			if (proxy instanceof Component && inner instanceof ComponentImpl && ((ComponentImpl) inner).getJavaProxy() == null) ((ComponentImpl) inner).setJavaProxy(proxy);
+			if (ci != null) {
+				if (proxy instanceof Component && ci.getJavaProxy() == null) ci.setJavaProxy(proxy);
+				else {
+					Object[] old = ci.getExtraJavaProxies();
+					Object[] next = old == null ? new Object[1] : new Object[old.length + 1];
+					if (old != null) System.arraycopy(old, 0, next, 0, old.length);
+					next[next.length - 1] = proxy;
+					ci.setExtraJavaProxies(next);
+				}
+			}
 			return proxy;
 		}
 		catch (Exception e) {
