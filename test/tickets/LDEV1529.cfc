@@ -187,6 +187,37 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( copy.isSame( c ) ).toBeTrue();
 			} );
 
+			it( title="dispatch-not-found error names the java base and the arity tried", body=function( currentSpec ) {
+				var p = new LDEV1529.PlainChild();
+				var msg = "";
+				try {
+					p.nosuch();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "Component [LDEV1529.PlainChild] has no public function with name [nosuch] with 0 argument(s)" );
+				expect( msg ).toInclude( "the Java base [java.util.ArrayList] cannot serve it either" );
+				msg = "";
+				try {
+					p.nosuch( "a", "b" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "with 2 argument(s)" );
+				expect( msg ).toInclude( "the Java base [java.util.ArrayList] cannot serve it either" );
+				msg = "";
+				try {
+					p.nosuch( foo="a" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "with 1 named argument(s)" );
+				expect( msg ).toInclude( "the Java base [java.util.ArrayList] cannot serve it either" );
+			} );
+
 			it( title="getBaseAbsName and duplicate keep the java base metadata", body=function( currentSpec ) {
 				var arr = new LDEV1529.ArrayListChild();
 				var m = arr.getClass().getMethod( "getBaseAbsName", [] );

@@ -740,6 +740,10 @@ public final class ComponentUtil {
 	}
 
 	public static ExpressionException notFunction(Component c, Collection.Key key, Object member, int access, Object[] args) {
+		return notFunction(c, key, member, access, args, null);
+	}
+
+	public static ExpressionException notFunction(Component c, Collection.Key key, Object member, int access, Object[] args, Struct namedArgs) {
 		if (member == null) {
 			String strAccess = toStringAccess(access, "");
 
@@ -747,14 +751,24 @@ public final class ComponentUtil {
 
 			// the arity disambiguates overloaded names; the access word drops out when the
 			// caller came in without one (access -1) — "has no  function" read as a typo
-			String tried = args != null ? " with " + args.length + " argument(s)" : "";
+			String tried;
+			if (args != null) tried = " with " + args.length + " argument(s)";
+			else if (namedArgs != null) tried = " with " + namedArgs.size() + " named argument(s)";
+			else tried = "";
 			String accessWord = strAccess.length() == 0 ? "" : " " + strAccess;
-			if (other.length == 0) return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried);
+			String javaBase = javaBaseNote(c);
+			if (other.length == 0) return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried + javaBase);
 
-			return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried,
+			return new ExpressionException("Component [" + c.getCallName() + "] has no" + accessWord + " function with name [" + key + "]" + tried + javaBase,
 					"Accessible functions are [" + ListUtil.arrayToList(other, ", ") + "]");
 		}
 		return new ExpressionException("Member [" + key + "] of component [" + c.getCallName() + "] is not a function", "Member is of type [" + Caster.toTypeName(member) + "]");
+	}
+
+	private static String javaBaseNote(Component c) {
+		Class<?> base = c instanceof ComponentImpl ? ((ComponentImpl) c).getJavaSuperClass() : null;
+		if (base == null) return "";
+		return "; the Java base [" + base.getName() + "] cannot serve it either";
 	}
 
 	public static Property[] getProperties(Component c, boolean onlyPeristent, boolean includeBaseProperties, boolean preferBaseProperties, boolean inheritedMappedSuperClassOnly) {
