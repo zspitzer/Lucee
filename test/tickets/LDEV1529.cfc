@@ -179,6 +179,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( l.toString() ).toBe( "[item-0, item-1, item-2]" );
 			} );
 
+			it( title="a CFML override returning this serves a base's covariant return java-side", body=function( currentSpec ) {
+				var c = new LDEV1529.CovariantChild( "tag" );
+				var copy = c.callCopy();
+				expect( isInstanceOf( copy, "lucee.test.ldev1529.CovariantBase" ) ).toBeTrue();
+				expect( copy.getLabel() ).toBe( "tag" );
+				expect( copy.isSame( c ) ).toBeTrue();
+			} );
+
 			it( title="getBaseAbsName and duplicate keep the java base metadata", body=function( currentSpec ) {
 				var arr = new LDEV1529.ArrayListChild();
 				var m = arr.getClass().getMethod( "getBaseAbsName", [] );

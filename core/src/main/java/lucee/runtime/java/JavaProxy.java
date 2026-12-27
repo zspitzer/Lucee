@@ -29,6 +29,7 @@ import java.util.Map.Entry;
 import lucee.commons.lang.StringUtil;
 import lucee.runtime.Component;
 import lucee.runtime.PageContext;
+import lucee.runtime.ComponentImpl;
 import lucee.runtime.config.ConfigWeb;
 import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.PageExceptionImpl;
@@ -37,6 +38,7 @@ import lucee.runtime.exp.PageException;
 import lucee.runtime.exp.PageRuntimeException;
 import lucee.runtime.op.Caster;
 import lucee.runtime.op.Decision;
+import lucee.runtime.reflection.Reflector;
 import lucee.runtime.thread.ThreadUtil;
 import lucee.runtime.type.Array;
 import lucee.runtime.type.Collection;
@@ -209,6 +211,20 @@ public final class JavaProxy {
 
 	private static Object _toReturnType(PageContext pc, Object value, Class<?> rtn) throws PageException {
 		if (value == null || rtn.isInstance(value)) return value;
+		// a java-extends component's CFML `return this` yields the inner ComponentImpl; when the
+		// declared java return is the base (or a supertype the wrapper is-a), re-wrap to the bound
+		// proxy so the bridge's CHECKCAST sees the subclass — toJavaProxy returns the cached same
+		// instance (identity clone)
+		if (value instanceof ComponentImpl) {
+			ComponentImpl ci = (ComponentImpl) value;
+			Class<?> base = ci.getJavaSuperClass();
+			if (base != null && rtn.isAssignableFrom(base)) {
+				Object cached = ci.getJavaProxy();
+				if (rtn.isInstance(cached)) return cached;
+				Object proxy = Reflector.toJavaProxy(pc, ci, new Object[0]);
+				if (rtn.isInstance(proxy)) return proxy;
+			}
+		}
 		// byte[] is binary, castTo() converts it (base64 and others) with toBinary()
 		if (rtn.isArray() && rtn != byte[].class) {
 			Class<?> componentType = rtn.getComponentType();
