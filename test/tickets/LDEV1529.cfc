@@ -645,6 +645,58 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 			} );
 
+			describe( "LDEV-1529 C4: explicit extendsJava and bare FQN message", function() {
+
+				it( title="extendsJava binds the java base like extends=java:", body=function( currentSpec ) {
+					var arr = new LDEV1529.ExtendsJavaChild();
+					arr.add( "one" );
+					expect( arr.size() ).toBe( 1 );
+					expect( arr.getClass().getSuperclass().getName() ).toBe( "java.util.ArrayList" );
+					expect( isInstanceOf( arr, "java.util.ArrayList" ) ).toBeTrue();
+					var same = new LDEV1529.ExtendsJavaAliasChild();
+					same.add( "two" );
+					expect( same.size() ).toBe( 1 );
+				} );
+
+				it( title="conflicting java bases fail loud", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						new LDEV1529.ExtendsJavaConflictChild();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( msg ).toInclude( "conflicting java bases" );
+					expect( msg ).toInclude( "java.util.LinkedList" );
+				} );
+
+				it( title="a CFML base and extendsJava cannot be combined", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						new LDEV1529.ExtendsJavaCfcConflictChild();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( msg ).toInclude( "cannot extend both" );
+					expect( msg ).toInclude( "ArrayListChild" );
+				} );
+
+				it( title="a bare Java FQN in extends gets the java: / extendsJava hint", body=function( currentSpec ) {
+					var msg = "";
+					try {
+						new LDEV1529.BareFqnExtendsChild();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( msg ).toInclude( "java.util.AbstractList" );
+					expect( msg ).toInclude( 'extends="java:java.util.AbstractList"' );
+					expect( msg ).toInclude( 'extendsJava="java.util.AbstractList"' );
+				} );
+
+			} );
+
 		} );
 	}
 

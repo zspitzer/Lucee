@@ -178,6 +178,29 @@ public class Component extends EvaluatorSupport {
 			if (!(expr instanceof LitString)) throw new EvaluatorException("Attribute [extends] of the tag [" + tlt.getFullName() + "], must contain a literal string value");
 		}
 
+		// extendsJava (explicit form of extends="java:fqn")
+		Attribute extendsJava = tag.getAttribute("extendsJava");
+		if (extendsJava != null) {
+			Expression expr = tag.getFactory().toExprString(extendsJava.getValue());
+			if (!(expr instanceof LitString))
+				throw new EvaluatorException("Attribute [extendsJava] of the tag [" + tlt.getFullName() + "], must contain a literal string value");
+			String jraw = ((LitString) expr).getString();
+			if (!StringUtil.isEmpty(jraw, true)) {
+				jraw = jraw.trim();
+				if (attr != null) {
+					String raw = ((LitString) tag.getFactory().toExprString(attr.getValue())).getString();
+					if (!StringUtil.isEmpty(raw, true)) {
+						raw = raw.trim();
+						if (raw.startsWith("java:")) {
+							String fqn = raw.substring(5).trim();
+							if (!fqn.equals(jraw)) throw new EvaluatorException("Component [" + tlt.getFullName() + "] declares conflicting java bases: [extends=\"java:" + fqn + "\"] and [extendsJava=\"" + jraw + "\"]");
+						}
+						else throw new EvaluatorException("Component [" + tlt.getFullName() + "] cannot extend both the CFML component [" + raw + "] and the Java class [" + jraw + "] (attribute [extendsJava])");
+					}
+				}
+			}
+		}
+
 		// implements
 		attr = tag.getAttribute("implements");
 		if (attr != null) {

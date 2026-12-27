@@ -561,17 +561,30 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		this.pageSource = componentPage.getPageSource();
 
 		String javaExtend = null;
+		// explicit extendsJava (mirrors extends="java:fqn")
+		if (properties.meta != null) {
+			Object ej = properties.meta.get(KeyConstants._extendsjava, null);
+			if (ej != null) {
+				String s = Caster.toString(ej, "").trim();
+				if (!StringUtil.isEmpty(s)) javaExtend = s;
+			}
+		}
 		// extends
-		if (!StringUtil.isEmpty(properties.extend)) {
-			String extend = properties.extend.trim();
+		String extend = properties.extend.trim();
+		if (!StringUtil.isEmpty(extend)) {
 			if (extend.startsWith("java:")) {
-				javaExtend = extend.substring(5).trim();
+				String fqn = extend.substring(5).trim();
+				if (javaExtend != null && !javaExtend.equals(fqn))
+					throw new ApplicationException("component declares conflicting java bases: extends=[java:" + fqn + "] and extendsJava=[" + javaExtend + "]");
+				javaExtend = fqn;
 			}
 			else {
+				if (javaExtend != null)
+					throw new ApplicationException("component cannot extend both the CFML component [" + extend + "] and the Java class [" + javaExtend + "] (attribute [extendsJava])");
 				base = ComponentLoader.searchComponent(pageContext, componentPage.getPageSource(), properties.extend, Boolean.TRUE, null, true, executeConstr);
 			}
 		}
-		else {
+		else if (javaExtend == null) {
 			base = ((ConfigWebPro) pageContext.getConfig()).getBaseComponentInstance(pageContext, componentPage, executeConstr);
 		}
 		hasInit = componentPage.hasInit();

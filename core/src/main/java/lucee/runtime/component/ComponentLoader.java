@@ -203,11 +203,15 @@ public final class ComponentLoader {
 		Object obj = _search(pc, loadingLocation, rawPath, searchLocal, searchRoot, executeConstr, returnType, pc.getCurrentPageSource(null), isExtendedComponent, validate);
 
 		if (obj == null && throwOnMissing) {
-		if (rawPath != null && rawPath.trim().startsWith("java:")) {
-			throw new ExpressionException(
-					"[" + rawPath + "] is a java class: components can only extend other components; java interfaces can be implemented with the implements attribute (implements=\"java:fqn\")");
-		}
-
+			if (rawPath != null && rawPath.trim().startsWith("java:")) {
+				throw new ExpressionException(
+						"[" + rawPath + "] is not a CFML component path; to extend a Java class use extends=\"java:fqn\" or extendsJava=\"fqn\", and to implement a Java interface use implements=\"java:fqn\"");
+			}
+			if (isExtendedComponent) {
+				String p = rawPath == null ? "" : rawPath.trim();
+				throw new ExpressionException("component extends=[" + rawPath + "]: no CFML component found; if [" + p + "] is a Java class, use extends=\"java:" + p
+						+ "\" or extendsJava=\"" + p + "\"");
+			}
 			throw new ExpressionException("invalid " + toStringType(returnType) + " definition, can't find " + toStringType(returnType) + " [" + rawPath + "]");
 		}
 		return obj;
