@@ -146,6 +146,26 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				b.add( "y" );
 				expect( a.equals( b ) ).toBeFalse();
 			} );
+			it( title="equals/hashCode are inherited from the java base; only the unwrapped inner data-walks", body=function( currentSpec ) {
+				var a = new LDEV1529.ArrayListChild();
+				var b = new LDEV1529.ArrayListChild();
+				a.add( "x" );
+				b.add( "x" );
+				a.spikeName = "left";
+				b.spikeName = "right";
+				var objClass = createObject( "java", "java.lang.Class" ).forName( "java.lang.Object" );
+				expect( a.getClass().getMethod( "equals", [ objClass ] ).getDeclaringClass().getName() ).toBe( "java.util.ArrayList" );
+				expect( a.getClass().getMethod( "hashCode", [] ).getDeclaringClass().getName() ).toBe( "java.util.ArrayList" );
+				expect( a.equals( b ) ).toBeTrue();
+				expect( a.hashCode() ).toBe( b.hashCode() );
+				var map = createObject( "java", "java.util.HashMap" ).init();
+				map.put( a, "found" );
+				expect( map.get( b ) ).toBe( "found" );
+				// the unwrapped inner ComponentImpl still uses StructSupport's CFC data-walk
+				var innerA = a.getClass().getMethod( "getComponent", [] ).invoke( a, [] );
+				var innerB = b.getClass().getMethod( "getComponent", [] ).invoke( b, [] );
+				expect( innerA.equals( innerB ) ).toBeFalse();
+			} );
 
 			it( title="stringification needs a String-typed _toString: base toString, missing and any-typed are loud", body=function( currentSpec ) {
 				var list = new LDEV1529.PlainChild();
