@@ -575,6 +575,10 @@ public final class JavaProxyFactory {
 							}
 							else adapter.visitTypeInsn(Opcodes.CHECKCAST, compType.getInternalName());
 							adapter.visitVarInsn(Opcodes.ILOAD, 5);
+							if (fixed > 0) {
+								adapter.push(fixed);
+								adapter.visitInsn(Opcodes.ISUB);
+							}
 							adapter.visitInsn(Opcodes.SWAP);
 							adapter.visitInsn(Opcodes.AASTORE);
 							adapter.visitVarInsn(Opcodes.ILOAD, 5);

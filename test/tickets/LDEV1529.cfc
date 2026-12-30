@@ -76,6 +76,14 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( v.getParts()[ 2 ] ).toBe( "b" );
 			} );
 
+			it( title="varargs super ctor selection picks the most specific component type", body=function( currentSpec ) {
+				expect( new LDEV1529.VarArgsRankChild( "a", "b" ).getChosen() ).toBe( "string-varargs" );
+			} );
+
+			it( title="varargs super ctor selection prefers more fixed parameters on a tie", body=function( currentSpec ) {
+				expect( new LDEV1529.VarArgsFixedChild( "a", "b" ).getChosen() ).toBe( "fixed+varargs:a" );
+			} );
+
 
 			it( title="createObject component path returns the wrapper too", body=function( currentSpec ) {
 				var arr = createObject( "component", "LDEV1529.ArrayListChild" );

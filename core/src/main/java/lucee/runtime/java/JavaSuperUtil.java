@@ -446,30 +446,37 @@ public final class JavaSuperUtil {
 		Constructor<?>[] ctors = superCtorCandidates(base);
 		final Object[] fargs = args;
 		List<Constructor<?>> candidates = new ArrayList<Constructor<?>>();
-		boolean varargsFits = false;
 		for (Constructor<?> c: ctors) {
-			if (c.isVarArgs()) {
-				if (scoreCtor(c.getParameterTypes(), true, args) < MAX_SCORE) varargsFits = true;
-				continue;
-			}
+			if (c.isVarArgs()) continue;
 			if (scoreCtor(c.getParameterTypes(), false, args) >= MAX_SCORE) continue;
 			candidates.add(c);
 		}
 		if (candidates.isEmpty()) {
-			if (varargsFits) {
-				// pack the tail in the generated ctor branch — raw args go, the branch builds the array
-				Constructor<?> va = null;
-				for (Constructor<?> c: ctors) {
-					if (c.isVarArgs() && scoreCtor(c.getParameterTypes(), true, args) < MAX_SCORE) { va = c; break; }
-				}
-				int vIndex = -1;
-				for (int i = 0; i < ctors.length; i++) {
-					if (ctors[i].equals(va)) { vIndex = i; break; }
-				}
-				if (vIndex < 0) return null;
-				return new SuperCtor(vIndex, args, true);
+			List<Constructor<?>> varargs = new ArrayList<Constructor<?>>();
+			for (Constructor<?> c: ctors) {
+				if (c.isVarArgs() && scoreCtor(c.getParameterTypes(), true, args) < MAX_SCORE) varargs.add(c);
 			}
-			return null;
+			if (varargs.isEmpty()) return null;
+			Collections.sort(varargs, new Comparator<Constructor<?>>() {
+				public int compare(Constructor<?> a, Constructor<?> b) {
+					int sa = scoreCtor(a.getParameterTypes(), true, fargs);
+					int sb = scoreCtor(b.getParameterTypes(), true, fargs);
+					if (sa != sb) return sa - sb;
+					// more fixed parameters is more specific when both fit by variable arity
+					if (a.getParameterTypes().length != b.getParameterTypes().length) return b.getParameterTypes().length - a.getParameterTypes().length;
+					int sp = compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
+					if (sp != 0) return sp;
+					return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+				}
+			});
+			Constructor<?> va = varargs.get(0);
+			int vIndex = -1;
+			for (int i = 0; i < ctors.length; i++) {
+				if (ctors[i].equals(va)) { vIndex = i; break; }
+			}
+			if (vIndex < 0) return null;
+			// pack the tail in the generated ctor branch — raw args go, the branch builds the array
+			return new SuperCtor(vIndex, args, true);
 		}
 		Collections.sort(candidates, new Comparator<Constructor<?>>() {
 			public int compare(Constructor<?> a, Constructor<?> b) {
