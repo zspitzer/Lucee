@@ -19,6 +19,10 @@ public class StaticBase implements StaticIface {
 		return Integer.parseInt(s);
 	}
 
+
+	public static int sub( int a, int b ) {
+		return a - b;
+	}
 	protected static String protCall() {
 		return "prot-call";
 	}

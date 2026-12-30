@@ -27,5 +27,16 @@ public abstract class LoaderBase {
 					+ ( t.getCause() == null ? "none" : t.getCause().getClass().getName() );
 		}
 	}
+	protected abstract String wide() throws Exception;
+
+	public String callWide() {
+		try {
+			return wide();
+		}
+		catch ( Exception e ) {
+			return "recovered-wide:" + e.getClass().getName() + ":" + e.getMessage();
+		}
+	}
+
 
 }

@@ -73,8 +73,17 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 	public int size() {
 		ComponentPageImpl cp = cpr.get(null);
 		int s = cp == null ? 0 : cp.getStaticStruct().size();
-		return (base == null) ? s : base.size() + s;
-
+		int total = (base == null) ? s : base.size() + s;
+		PageContext pc = ThreadLocalPageContext.get();
+		if (JavaStaticUtil.hasContract(pc, c)) {
+			try {
+				total += JavaStaticUtil.values(pc, c).size();
+			}
+			catch (PageException pe) {
+				throw new PageRuntimeException(pe);
+			}
+		}
+		return total;
 	}
 
 	public Member _remove(PageContext pc, Key key) throws PageException {
@@ -294,14 +303,16 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 	public final boolean containsKey(Key key) {
 		if (base != null && base.containsKey(key)) return true;
 		ComponentPageImpl cp = cpr.get(null);
-		return cp != null && cp.getStaticStruct().containsKey(key);
+		if (cp != null && cp.getStaticStruct().containsKey(key)) return true;
+		return JavaStaticUtil.hasValue(ThreadLocalPageContext.get(), c, key);
 	}
 
 	@Override
 	public final boolean containsKey(PageContext pc, Key key) {
 		if (base != null && base.containsKey(pc, key)) return true;
 		ComponentPageImpl cp = cpr.get(null);
-		return cp != null && cp.getStaticStruct().containsKey(key);
+		if (cp != null && cp.getStaticStruct().containsKey(key)) return true;
+		return JavaStaticUtil.hasValue(pc, c, key);
 	}
 
 	@Override
@@ -342,6 +353,14 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 			while (it.hasNext()) {
 				e = it.next();
 				if (e.getValue().getAccess() <= access) map.put(e.getKey(), e.getValue().getValue());
+			}
+			try {
+				for (Map.Entry<Key, Object> je: JavaStaticUtil.values(ThreadLocalPageContext.get(), c).entrySet()) {
+					if (!map.containsKey(je.getKey())) map.put(je.getKey(), je.getValue());
+				}
+			}
+			catch (PageException pe) {
+				throw new PageRuntimeException(pe);
 			}
 		}
 		return map;

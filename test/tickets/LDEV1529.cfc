@@ -187,6 +187,12 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( copy.isSame( c ) ).toBeTrue();
 			} );
 
+			it( title="a CFML member serving a covariant abstract base method keeps the source slot", body=function( currentSpec ) {
+				var c = new LDEV1529.CovariantAbstractChild();
+				expect( c.callGet() ).toBe( "cfc-get" );
+				expect( c.get() ).toBe( "cfc-get" );
+			} );
+
 			it( title="secondary conversions return the same bound wrapper per contract", body=function( currentSpec ) {
 				var sys = createObject( "java", "java.lang.System" );
 				var arr = new LDEV1529.ArrayListChild();
@@ -204,6 +210,13 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var run2 = createDynamicProxy( c, [ "java.lang.Runnable" ] );
 				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( run2 ) ).toBeTrue();
 				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( cl1 ) ).toBeFalse();
+			} );
+
+			it( title="a targetless componentToClass ignores contract-specific extra proxies", body=function( currentSpec ) {
+				var plain = new LDEV1529.PureCfc();
+				createDynamicProxy( plain, [ "java.lang.Runnable" ] );
+				var runnable = createObject( "java", "java.lang.Class" ).forName( "java.lang.Runnable" );
+				expect( runnable.isAssignableFrom( plain.getClass() ) ).toBeFalse();
 			} );
 
 			it( title="dispatch-not-found error names the java base and the arity tried", body=function( currentSpec ) {
@@ -331,6 +344,29 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				}
 				expect( msg ).toInclude( "WRITABLE" );
 				expect( LDEV1529.StaticChild::WRITABLE ).toBe( "writable" );
+			} );
+
+			it( title="named java static args fail loud when the compiled class has no parameter names", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					LDEV1529.ThreadChild::sleep( millis = 1 );
+				}
+				catch ( any e ) {
+					msg = e.message ?: "";
+				}
+				expect( msg ).toInclude( "parameter names are not available" );
+			} );
+
+			it( title=":: struct surface exposes java static fields, not getter methods, and binds named args", body=function( currentSpec ) {
+				var scope = getComponentStaticScope( "LDEV1529.StaticChild" );
+				expect( structKeyExists( scope, "WRITABLE" ) ).toBeTrue();
+				expect( structKeyExists( scope, "DEFAULT" ) ).toBeFalse();
+				expect( structFind( scope, "WRITABLE" ) ).toBe( "writable" );
+				expect( listFindNoCase( structKeyList( scope ), "WRITABLE" ) > 0 ).toBeTrue();
+				expect( listFindNoCase( structKeyList( scope ), "DEFAULT" ) ).toBe( 0 );
+				expect( arrayFind( structValueArray( scope ), "writable" ) > 0 ).toBeTrue();
+				expect( structCount( scope ) > 0 ).toBeTrue();
+				expect( LDEV1529.StaticChild::sub( b=3, a=10 ) ).toBe( 7 );
 			} );
 
 			it( title="statics via :: are not instance members", body=function( currentSpec ) {
@@ -556,6 +592,27 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( r ).toInclude( "Application" );
 			} );
 
+			it( title="a broad declared Exception passes a CFML throw straight to the java caller", body=function( currentSpec ) {
+				var out = new LDEV1529.BroadThrowChild().callWide();
+				expect( out ).toInclude( "lucee.runtime.exp.CustomTypeException" );
+				expect( out ).toInclude( "wide boom" );
+				expect( findNoCase( "UndeclaredThrowableException", out ) ).toBe( 0 );
+				expect( findNoCase( "PageRuntimeException", out ) ).toBe( 0 );
+			} );
+
+			it( title="a narrow declared IOException still rejects a CFML label as UndeclaredThrowableException", body=function( currentSpec ) {
+				var msg = "";
+				try {
+					new LDEV1529.BroadThrowChild().load( "x" );
+				}
+				catch ( any e ) {
+					msg = ( e.type ?: "" ) & ": " & ( e.message ?: "" );
+				}
+				expect( msg ).toInclude( "UndeclaredThrowableException" );
+				expect( msg ).toInclude( "java.io.IOException" );
+				expect( msg ).toInclude( "narrow boom" );
+			} );
+
 			it( title="an interface method's declared throws unwraps too (implementsJava delegate)", body=function( currentSpec ) {
 				var p = createDynamicProxy( new LDEV1529.CloseableChild(), [ "java.io.Closeable" ] );
 				var type = "";
@@ -691,6 +748,20 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 					var same = new LDEV1529.ExtendsJavaAliasChild();
 					same.add( "two" );
 					expect( same.size() ).toBe( 1 );
+				} );
+
+				it( title="extendsJava keeps introspection and load errors on the effective base", body=function( currentSpec ) {
+					var arr = new LDEV1529.ExtendsJavaChild();
+					expect( arr.getClass().getMethod( "getBaseAbsName", [] ).invoke( arr, [] ) ).toBe( "java:java.util.ArrayList" );
+					expect( arr.getClass().getMethod( "getExtends", [] ).invoke( arr, [] ) ).toBe( "java:java.util.ArrayList" );
+					var msg = "";
+					try {
+						new LDEV1529.ExtendsJavaPrivateChild();
+					}
+					catch ( any e ) {
+						msg = e.message;
+					}
+					expect( msg ).toInclude( "extends=[java:lucee.test.ldev1529.PrivateBase]" );
 				} );
 
 				it( title="conflicting java bases fail loud", body=function( currentSpec ) {

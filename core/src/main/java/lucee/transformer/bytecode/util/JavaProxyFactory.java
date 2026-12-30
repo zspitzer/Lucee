@@ -82,7 +82,7 @@ import lucee.transformer.bytecode.visitor.ArrayVisitor;
 public final class JavaProxyFactory {
 
 	// !!! for every change in terfaces this version need to be updated TODO generate automatically
-	private static final int VERSION = 10;
+	private static final int VERSION = 6;
 
 	private static final short TYPE_CFC = 1;
 	private static final short TYPE_UDF = 2;
@@ -743,10 +743,9 @@ public final class JavaProxyFactory {
 		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
 		final Class<?> classRtn = src.getReturnClass(Object.class);
 
-		String str = src.getName() + "(" + Reflector.getDspMethods(classArgs) + ")";
+		String str = methodKey(src.getName(), classArgs, classRtn);
 		if (mDone.get(str) != null) return;
 		mDone.put(str, classRtn);
-
 		Type[] typeArgs = ASMUtil.toTypes(classArgs);
 		Type typeRtn = Type.getType(classRtn);
 
@@ -764,10 +763,9 @@ public final class JavaProxyFactory {
 		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
 		final Class<?> classRtn = src.getReturnClass(Object.class);
 
-		String str = src.getName() + "(" + Reflector.getDspMethods(classArgs) + ")";
+		String str = methodKey(src.getName(), classArgs, classRtn);
 		if (mDone.get(str) != null) return;
 		mDone.put(str, classRtn);
-
 		Type[] typeArgs = ASMUtil.toTypes(classArgs);
 		Type typeRtn = Type.getType(classRtn);
 
@@ -812,9 +810,10 @@ public final class JavaProxyFactory {
 				int mod = m.getModifiers();
 				if (Modifier.isStatic(mod)) continue;
 				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
+				String key = methodKey(m.getName(), m.getParameterTypes(), m.getReturnType());
 				boolean dup = false;
 				for (Method x: list) {
-					if (x.getName().equals(m.getName()) && Arrays.equals(x.getParameterTypes(), m.getParameterTypes())) {
+					if (methodKey(x.getName(), x.getParameterTypes(), x.getReturnType()).equals(key)) {
 						dup = true;
 						break;
 					}
@@ -831,7 +830,7 @@ public final class JavaProxyFactory {
 			int mod = m.getModifiers();
 			if (!Modifier.isProtected(mod) || Modifier.isAbstract(mod) || Modifier.isFinal(mod)) continue;
 			if (isObjectMethod(m.getName())) continue;
-			String str = m.getName() + "(" + Reflector.getDspMethods(m.getParameterTypes()) + ")";
+			String str = methodKey(m.getName(), m.getParameterTypes(), m.getReturnType());
 			if (mDone.get(str) != null) continue;
 			mDone.put(str, m.getReturnType());
 			Type[] typeArgs = ASMUtil.toTypes(m.getParameterTypes());
@@ -876,6 +875,9 @@ public final class JavaProxyFactory {
 				boolean ea = a.getName().equals(name);
 				boolean eb = b.getName().equals(name);
 				if (ea != eb) return ea ? -1 : 1;
+				boolean ba = a.isBridge();
+				boolean bb = b.isBridge();
+				if (ba != bb) return ba ? 1 : -1;
 				boolean aa = Modifier.isAbstract(a.getModifiers());
 				boolean ab = Modifier.isAbstract(b.getModifiers());
 				if (aa != ab) return aa ? 1 : -1;
@@ -892,6 +894,10 @@ public final class JavaProxyFactory {
 
 	private static String methodKey(String name, Class<?>[] pts) {
 		return name + "(" + Reflector.getDspMethods(pts) + ")";
+	}
+
+	private static String methodKey(String name, Class<?>[] pts, Class<?> rtn) {
+		return name + "(" + Reflector.getDspMethods(pts) + "):" + rtn.getName();
 	}
 
 	private static List<Class<?>> getBaseInterfaces(Class<?> base) {
@@ -1169,7 +1175,7 @@ public final class JavaProxyFactory {
 		final Class<?>[] classArgs = src.getParameterClasses(Object.class);
 		final Class<?> classRtn = src.getReturnClass(Object.class);
 
-		String str = src.getName() + "(" + Reflector.getDspMethods(classArgs) + ")";
+		String str = methodKey(src.getName(), classArgs, classRtn);
 		Class rtnClass = mDone.get(str);
 		if (rtnClass != null) {
 			// if (rtnClass != classRtn) throw new IOException("there is a conflict with method [" + str + "],

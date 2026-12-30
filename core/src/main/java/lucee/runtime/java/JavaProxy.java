@@ -76,6 +76,8 @@ public final class JavaProxy {
 	public static Object call(ConfigWeb config, Component cfc, String methodName, Class<?> rtn, Class<?>[] declaredThrows, Object[] arguments) {
 		boolean unregister = false;
 		PageContext pc = null;
+		PageException pe = null;
+		Object value = null;
 		try {
 			pc = ThreadLocalPageContext.get();
 			// create PageContext if necessary
@@ -84,23 +86,25 @@ public final class JavaProxy {
 				unregister = true;
 				pc.addPageSource(cfc.getPageSource(), true);
 			}
-			Object value;
 			try {
 				value = cfc.call(pc, methodName, arguments);
 			}
-			catch (PageException pe) {
-				throwOrWrap(cfc, methodName, pe, declaredThrows);
-				return null;
+			catch (PageException p) {
+				pe = p;
 			}
-			if (rtn == null) return value;
-			return toReturnType(pc, value, rtn, "function [" + methodName + "] of component [" + cfc.getAbsName() + "]", methodName);
+			if (pe == null && rtn != null) value = toReturnType(pc, value, rtn, "function [" + methodName + "] of component [" + cfc.getAbsName() + "]", methodName);
 		}
-		catch (PageException pe) {
-			throw new PageRuntimeException(pe);
+		catch (PageException p) {
+			throw new PageRuntimeException(p);
 		}
 		finally {
 			if (unregister) config.getFactory().releaseLuceePageContext(pc, true);
 		}
+		if (pe != null) {
+			throwOrWrap(cfc, methodName, pe, declaredThrows);
+			return null;
+		}
+		return value;
 	}
 
 	private static void throwOrWrap(Component cfc, String methodName, PageException pe, Class<?>[] declaredThrows) {
@@ -108,12 +112,17 @@ public final class JavaProxy {
 
 		String source = "function [" + methodName + "] of component [" + cfc.getAbsName() + "]";
 		// 1. a real Throwable in the cause chain matching a declared type
-		Throwable t = pe;
+		Throwable t = pe.getCause();
 		for (int depth = 0; t != null && depth < 32; depth++, t = t.getCause()) {
 			for (Class<?> d: declaredThrows) {
 				if (d.isInstance(t)) sneakyThrow(t);
 			}
 		}
+		// 1b. the CFML exception itself is legal under a broad declared throws (Exception, Throwable, ...)
+		for (Class<?> d: declaredThrows) {
+			if (d.isInstance(pe)) sneakyThrow(pe);
+		}
+
 		// 2. a CFML label naming a declared class: throw(type="java.io.IOException")
 		String type = pe instanceof PageExceptionImpl ? ((PageExceptionImpl) pe).getCustomTypeAsString() : pe.getClass().getName();
 		if (type != null) {

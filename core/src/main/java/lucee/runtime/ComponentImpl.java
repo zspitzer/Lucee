@@ -510,21 +510,21 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			cls = ClassUtil.loadClass(((ConfigPro) pc.getConfig()).getRPCClassLoader(false, js), fqn);
 		}
 		catch (ClassException e) {
-			throw new ApplicationException("component extends=[" + properties.extend + "]: " + e.getMessage());
+			throw new ApplicationException("component extends=[java:" + fqn + "]: " + e.getMessage());
 		}
 		catch (IOException e) {
-			throw new ApplicationException("component extends=[" + properties.extend + "]: javasettings could not be applied: " + e.getMessage());
+			throw new ApplicationException("component extends=[java:" + fqn + "]: javasettings could not be applied: " + e.getMessage());
 		}
 		if (cls.isInterface())
-			throw new ApplicationException("component extends=[" + properties.extend + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
+			throw new ApplicationException("component extends=[java:" + fqn + "] is an interface, use the implements attribute instead (implements=\"java:" + fqn + "\")");
 		if (cls == Object.class)
-			throw new ApplicationException("component extends=[" + properties.extend + "]: java.lang.Object is not a valid base — use a real base class, or a plain component with no extends");
+			throw new ApplicationException("component extends=[java:" + fqn + "]: java.lang.Object is not a valid base — use a real base class, or a plain component with no extends");
 		// abstract bases are fine: the generated wrapper implements the abstract methods
 		// through the CFML UDF delegates getSimpleMethods produces for the CFC's own members
 		// the generated proxy dispatches to a scored super ctor — any public or protected
 		// constructor can serve; a base with none can't be subclassed at all
 		if (lucee.runtime.java.JavaSuperUtil.superCtorCandidates(cls).length == 0)
-			throw new ApplicationException("component extends=[" + properties.extend + "]: has no public or protected constructor");
+			throw new ApplicationException("component extends=[java:" + fqn + "]: has no public or protected constructor");
 		return cls;
 	}
 
@@ -549,6 +549,22 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	}
 
 
+	private String explicitJavaExtend() {
+		if (properties.meta == null) return null;
+		Object ej = properties.meta.get(KeyConstants._extendsjava, null);
+		if (ej == null) return null;
+		String s = Caster.toString(ej, "").trim();
+		return StringUtil.isEmpty(s) ? null : s;
+	}
+
+	private String effectiveExtend() {
+		String ext = properties.extend;
+		if (!StringUtil.isEmpty(ext, true)) return ext;
+		String j = explicitJavaExtend();
+		return j == null ? ext : "java:" + j;
+	}
+
+
 	/**
 	 * initalize the Component
 	 * 
@@ -556,7 +572,6 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	 * @param componentPage
 	 * @throws PageException
 	 */
-
 	public void init(PageContext pageContext, ComponentPageImpl componentPage, boolean executeConstr) throws PageException {
 		this.pageSource = componentPage.getPageSource();
 
@@ -897,18 +912,28 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	private static final Collection.Key MISSING_METHOD_NAME = KeyImpl.getInstance("missingMethodName");
 	private static final Collection.Key MISSING_METHOD_ARGS = KeyImpl.getInstance("missingMethodArguments");
+	private static final ThreadLocal<ComponentImpl> HAS_JAVA_CONTRACT_COMPUTING = new ThreadLocal<ComponentImpl>();
 
 	public boolean hasJavaContract(PageContext pc) {
 		if (getJavaSuperClass() != null) return true;
 		Boolean r = hasJavaContractCache;
 		if (r == null) {
-			Struct md = null;
+			ComponentImpl prev = HAS_JAVA_CONTRACT_COMPUTING.get();
+			if (prev == this) return false;
+			HAS_JAVA_CONTRACT_COMPUTING.set(this);
 			try {
-				md = getMetaData(pc);
+				Struct md = null;
+				try {
+					md = getMetaData(pc);
+				}
+				catch (PageException pe) {}
+				r = md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
+				hasJavaContractCache = r;
 			}
-			catch (PageException pe) {}
-			r = md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
-			hasJavaContractCache = r;
+			finally {
+				if (prev == null) HAS_JAVA_CONTRACT_COMPUTING.remove();
+				else HAS_JAVA_CONTRACT_COMPUTING.set(prev);
+			}
 		}
 		return r.booleanValue();
 	}
@@ -1606,7 +1631,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	@Override
 	public String getExtends() {
-		return top.properties.extend;
+		return top.effectiveExtend();
 	}
 
 	@Override
@@ -1616,7 +1641,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	@Override
 	public String getBaseAbsName() {
-		return top.base == null ? top.properties.extend : top.base.pageSource.getComponentName();
+		return top.base == null ? top.effectiveExtend() : top.base.pageSource.getComponentName();
 	}
 
 	@Override

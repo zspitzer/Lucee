@@ -548,7 +548,8 @@ public final class Reflector {
 			Object cached = ci.getJavaProxy();
 			if (cached instanceof Component && (trgClass == null || trgClass.isInstance(cached)) && allInterfaces(interfaces, cached)) return cached;
 			Object[] extra = ci.getExtraJavaProxies();
-			if (extra != null) {
+			boolean contract = trgClass != null || (interfaces != null && interfaces.length > 0);
+			if (extra != null && contract) {
 				for (Object o: extra) {
 					if ((trgClass == null || trgClass.isInstance(o)) && allInterfaces(interfaces, o)) return o;
 				}
