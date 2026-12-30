@@ -961,6 +961,12 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( c.add( "x" ) ).toBe( "grand" );
 			} );
 
+			it( title="7. super reaches a shadowed default interface method without recursing", body=function() {
+				var c = new extendsJava.SuperGreeterChild();
+				expect( c.wave() ).toBe( "super:wave-default" );
+				expect( c.waveTwice() ).toBe( "super:wave-default+super:wave-default" );
+			} );
+
 		} );
 	}
 

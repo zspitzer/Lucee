@@ -100,13 +100,13 @@ public final class SuperComponent extends MemberSupport implements Component, Me
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, String name, Struct args) throws PageException {
-		if (javaSuper) throw new ApplicationException("component extends=[" + comp.getJavaSuperClass().getName() + "]: super does not support named arguments");
+		if (javaSuper) throw new ApplicationException("component java contract=[" + comp.getJavaContract() + "]: super does not support named arguments");
 		return comp._call(pc, getAccess(), KeyImpl.init(name), args, null, true);
 	}
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, Key methodName, Struct args) throws PageException {
-		if (javaSuper) throw new ApplicationException("component extends=[" + comp.getJavaSuperClass().getName() + "]: super does not support named arguments");
+		if (javaSuper) throw new ApplicationException("component java contract=[" + comp.getJavaContract() + "]: super does not support named arguments");
 		return comp._call(pc, getAccess(), methodName, args, null, true);
 	}
 

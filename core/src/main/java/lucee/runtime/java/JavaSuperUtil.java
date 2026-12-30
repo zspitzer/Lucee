@@ -98,7 +98,7 @@ public final class JavaSuperUtil {
 		}
 	};
 
-	private static void collectDefaultMethods(Class<?> iface, List<Method> list, Set<Class<?>> seen) {
+	public static void collectDefaultMethods(Class<?> iface, List<Method> list, Set<Class<?>> seen) {
 		if (!seen.add(iface)) return;
 		for (Method m: iface.getMethods()) {
 			if (m.isDefault()) list.add(m);
@@ -136,21 +136,21 @@ public final class JavaSuperUtil {
 	 */
 	public static Object callSuper(PageContext pc, ComponentImpl inner, Key name, Object[] args) throws PageException {
 		Object proxy = inner.getJavaProxy();
-		if (proxy == null && inner.getJavaSuperClass() != null) proxy = Reflector.componentToClass(pc, inner);
+		if (proxy == null && inner.hasDirectJavaContract()) proxy = Reflector.componentToClass(pc, inner);
 		if (proxy != null) {
 			String n = name.getString();
 			List<Method> bridges = superBridges(proxy, n);
 			if (bridges != null) {
 				Method m = bestFit(bridges, n, args);
 				if (m != null) return invokeBaseMethod(m, proxy, args);
-				throw new ApplicationException("component extends=[" + inner.getJavaSuperClass().getName()
-						+ "]: super has no method with name [" + n + "] matching " + (args == null ? 0 : args.length) + " argument(s)");
 			}
-			Method m = findBaseMethod(proxy, n, args);
-			if (m == null) m = findDefaultMethod(proxy, n, args);
-			if (m != null) return invokeBaseMethod(m, proxy, args);
+			else if (!(inner.getMember(ComponentImpl.ACCESS_PUBLIC, name, false, false) instanceof UDF)) {
+				Method m = findBaseMethod(proxy, n, args);
+				if (m == null) m = findDefaultMethod(proxy, n, args);
+				if (m != null) return invokeBaseMethod(m, proxy, args);
+			}
 		}
-		throw new ApplicationException("component extends=[" + inner.getJavaSuperClass().getName()
+		throw new ApplicationException("component java contract=[" + inner.getJavaContract()
 				+ "]: super has no method with name [" + name.getString() + "] matching " + (args == null ? 0 : args.length) + " argument(s)");
 	}
 	/**
@@ -244,6 +244,7 @@ public final class JavaSuperUtil {
 				if (sp != 0) return sp;
 				boolean ea = exposedName(a).equals(fname);
 				boolean eb = exposedName(b).equals(fname);
+				if (ea != eb) return ea ? -1 : 1;
 				// varargs after fixed-arity on a tie
 				if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
 				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));

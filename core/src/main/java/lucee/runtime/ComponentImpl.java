@@ -82,7 +82,6 @@ import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.exp.PageException;
-import lucee.runtime.exp.PageRuntimeException;
 import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.functions.dynamicEvaluation.EvaluateComponent;
 import lucee.runtime.functions.system.ContractPath;
@@ -538,6 +537,16 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	public void setJavaProxy(Object javaProxy) {
 		this.javaProxy = javaProxy;
+	}
+	public boolean hasDirectJavaContract() {
+		return getJavaSuperClass() != null || getMetaStructItem(KeyConstants._implementsjava) != null;
+	}
+
+	public String getJavaContract() {
+		String ext = effectiveExtend();
+		if (ext != null && ext.trim().toLowerCase().startsWith("java:")) return ext;
+		Object ij = getMetaStructItem(KeyConstants._implementsjava);
+		return ij == null ? null : Caster.toString(ij, null);
 	}
 
 	public Object[] getExtraJavaProxies() {
@@ -1287,7 +1296,9 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && access == ACCESS_PRIVATE && key.equalsIgnoreCase(KeyConstants._super)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(), this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			return SuperComponent.javaSuper(base == null && getJavaSuperClass() != null ? this : base);
+			boolean noCfcBase = base == null || base.getAbsName().equals(top.getAbsName());
+			if (hasDirectJavaContract() && noCfcBase) return SuperComponent.javaSuper(this);
+			return SuperComponent.superMember(base);
 			// return SuperComponent . superMember(base);
 		}
 		if (superAccess) {
@@ -1323,7 +1334,9 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && key.equalsIgnoreCase(KeyConstants._super) && isPrivate(pc)) {
 			Component ac = ComponentUtil.getCurrentComponent(pc, this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			return SuperComponent.javaSuper(base == null && getJavaSuperClass() != null ? this : base);
+			boolean noCfcBase = base == null || base.getAbsName().equals(top.getAbsName());
+			if (hasDirectJavaContract() && noCfcBase) return SuperComponent.javaSuper(this);
+			return SuperComponent.superMember(base);
 		}
 		if (superAccess) {
 			return _udfs.get(key);

@@ -696,7 +696,7 @@ public final class JavaProxyFactory {
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,
 				// so widening is legal bytecode and CFML's public-only member lookup can see them;
 				// a CFC override already won via the cfml-first bridge (mDone)
-				if (javaSuper) createSuperBridges(cw, mDone, cfc, classPath, cl);
+				if (cfc instanceof ComponentImpl && ((ComponentImpl) cfc).hasDirectJavaContract()) createSuperBridges(cw, mDone, cfc, classPath, cl, interfaces);
 				if (extendz != Object.class) createProtectedSuperBridges(cw, mDone, extendz, classPath);
 				// }
 				cw.visitEnd();
@@ -843,15 +843,19 @@ public final class JavaProxyFactory {
 		return list;
 	}
 
-	private static void createSuperBridges(ClassWriter cw, Map<String, Class> mDone, Component cfc, String className, ClassLoader cl) throws IOException {
+	private static void createSuperBridges(ClassWriter cw, Map<String, Class> mDone, Component cfc, String className, ClassLoader cl, Class[] interfaces) throws IOException {
 		Class<?> base = getJavaSuper(cfc);
-		if (base == null) return;
+		if (base == null) base = Object.class;
 		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
 		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, cfci, ComponentImpl.ACCESS_PRIVATE);
 		if (methods == null) return;
 		Set<String> names = new HashSet<String>();
 		for (SimpleMethod m: methods) names.add(m.getName().toLowerCase(Locale.ENGLISH));
-		for (Method m: getBaseMethods(base)) {
+		List<Method> candidates = new ArrayList<Method>(getBaseMethods(base));
+		Set<Class<?>> seen = new HashSet<Class<?>>();
+		for (Class<?> iface: interfaces) JavaSuperUtil.collectDefaultMethods(iface, candidates, seen);
+		for (Class<?> iface: getBaseInterfaces(base)) JavaSuperUtil.collectDefaultMethods(iface, candidates, seen);
+		for (Method m: candidates) {
 			if (Modifier.isAbstract(m.getModifiers()) || isObjectMethod(m.getName())) continue;
 			if (!names.contains(m.getName().toLowerCase(Locale.ENGLISH))) continue;
 			String bridgeName = JavaSuperUtil.SUPER_BRIDGE_PREFIX + m.getName();
@@ -864,7 +868,7 @@ public final class JavaProxyFactory {
 			GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
 			adapter.loadThis();
 			for (int i = 0; i < typeArgs.length; i++) adapter.loadArg(i);
-			adapter.visitMethodInsn(Opcodes.INVOKESPECIAL, Type.getType(m.getDeclaringClass()).getInternalName(), m.getName(), Type.getMethodDescriptor(typeRtn, typeArgs), false);
+			adapter.visitMethodInsn(Opcodes.INVOKESPECIAL, Type.getType(m.getDeclaringClass()).getInternalName(), m.getName(), Type.getMethodDescriptor(typeRtn, typeArgs), m.getDeclaringClass().isInterface());
 			adapter.returnValue();
 			adapter.endMethod();
 		}
