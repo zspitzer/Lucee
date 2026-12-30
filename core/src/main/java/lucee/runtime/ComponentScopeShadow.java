@@ -146,8 +146,7 @@ public final class ComponentScopeShadow extends StructSupport implements Compone
 		if (key.equalsIgnoreCase(KeyConstants._SUPER)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(pc), component);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			boolean noCfcBase = base == null || base.getAbsName().equals(component.getAbsName());
-			if (component.hasDirectJavaContract() && noCfcBase) return SuperComponent.javaSuperInstance(component);
+			if (component.hasJavaContract()) return SuperComponent.javaSuperInstance(component);
 			return SuperComponent.superInstance(base);
 		}
 		if (key.equalsIgnoreCase(KeyConstants._THIS)) return component.top;

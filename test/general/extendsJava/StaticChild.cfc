@@ -9,4 +9,8 @@ component extends="java:lucee.test.extendsjava.StaticBase" javaSettings='{ "load
 		return "cfml-clash";
 	}
 
+	private static function SECRET() {
+		return "cfml-secret";
+	}
+
 }

@@ -971,7 +971,7 @@ public final class UndefinedImpl extends StructSupport implements Undefined, Obj
 			}
 			if (thisScope instanceof ComponentImpl) {
 				ComponentImpl cfc = (ComponentImpl) thisScope;
-				if (cfc.hasJavaContract(pc)) {
+				if (cfc.hasJavaContract()) {
 					Object proxy = cfc.getJavaProxy();
 					if (proxy == null) proxy = Reflector.componentToClass(pc, cfc);
 					Method m = JavaSuperUtil.findBaseMethod(proxy, methodName.getString(), _args);

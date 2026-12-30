@@ -159,7 +159,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private transient Object javaProxy;
 	private transient Object[] extraJavaProxies;
 
-	private Boolean hasJavaContractCache;
+	private boolean hasJavaContract;
 	private ComponentScope scope;
 
 	// for all the same
@@ -337,6 +337,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			trg.isExtended = isExtended;
 			trg.afterConstructor = afterConstructor;
 			trg.javaSuperClass = javaSuperClass;
+			trg.hasJavaContract = hasJavaContract;
 			trg.javaProxy = null;
 			trg.dataMemberDefaultAccess = dataMemberDefaultAccess;
 			// LDEV-6298 follow-up: ComponentProperties is treated as immutable post-init
@@ -538,9 +539,6 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	public void setJavaProxy(Object javaProxy) {
 		this.javaProxy = javaProxy;
 	}
-	public boolean hasDirectJavaContract() {
-		return getJavaSuperClass() != null || getMetaStructItem(KeyConstants._implementsjava) != null;
-	}
 
 	public String getJavaContract() {
 		String ext = effectiveExtend();
@@ -636,6 +634,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 		// resolve the java superclass after the CFML interfaces are merged so interface javasettings apply (C3)
 		if (javaExtend != null) javaSuperClass = loadJavaSuperClass(pageContext, javaExtend);
+		hasJavaContract = computeJavaContract();
 
 		long indexBase = 0;
 		if (base != null) {
@@ -914,30 +913,20 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 
 	private static final Collection.Key MISSING_METHOD_NAME = KeyImpl.getInstance("missingMethodName");
 	private static final Collection.Key MISSING_METHOD_ARGS = KeyImpl.getInstance("missingMethodArguments");
-	private static final ThreadLocal<ComponentImpl> HAS_JAVA_CONTRACT_COMPUTING = new ThreadLocal<ComponentImpl>();
+	private boolean computeJavaContract() {
+		if (javaSuperClass != null) return true;
+		return hasMetaValue(KeyConstants._implementsjava) || hasMetaValue(KeyConstants._java);
+	}
 
-	public boolean hasJavaContract(PageContext pc) {
-		if (getJavaSuperClass() != null) return true;
-		Boolean r = hasJavaContractCache;
-		if (r == null) {
-			ComponentImpl prev = HAS_JAVA_CONTRACT_COMPUTING.get();
-			if (prev == this) return false;
-			HAS_JAVA_CONTRACT_COMPUTING.set(this);
-			try {
-				Struct md = null;
-				try {
-					md = getMetaData(pc);
-				}
-				catch (PageException pe) {}
-				r = md != null && (md.containsKey(KeyConstants._implementsjava) || md.containsKey(KeyConstants._java));
-				hasJavaContractCache = r;
-			}
-			finally {
-				if (prev == null) HAS_JAVA_CONTRACT_COMPUTING.remove();
-				else HAS_JAVA_CONTRACT_COMPUTING.set(prev);
-			}
-		}
-		return r.booleanValue();
+	private boolean hasMetaValue(Collection.Key key) {
+		Object o = getMetaStructItem(key);
+		if (o == null) return false;
+		if (o instanceof String) return !StringUtil.isEmpty((String) o, true);
+		return true;
+	}
+
+	public boolean hasJavaContract() {
+		return hasJavaContract;
 	}
 
 
@@ -953,7 +942,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		// delegates, so unimplemented names still land here
 		if (_args != null) {
 			Object proxy = getJavaProxy();
-			if (proxy == null && hasJavaContract(pc)) proxy = Reflector.componentToClass(pc, this);
+			if (proxy == null && hasJavaContract) proxy = Reflector.componentToClass(pc, this);
 			if (proxy != null) {
 				Method m = JavaSuperUtil.findBaseMethod(proxy, name, _args);
 				if (m == null) m = JavaSuperUtil.findDefaultMethod(proxy, name, _args);
@@ -1296,8 +1285,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && access == ACCESS_PRIVATE && key.equalsIgnoreCase(KeyConstants._super)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(), this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			boolean noCfcBase = base == null || base.getAbsName().equals(top.getAbsName());
-			if (hasDirectJavaContract() && noCfcBase) return SuperComponent.javaSuper(this);
+			if (hasJavaContract) return SuperComponent.javaSuper(this);
 			return SuperComponent.superMember(base);
 			// return SuperComponent . superMember(base);
 		}
@@ -1334,8 +1322,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && key.equalsIgnoreCase(KeyConstants._super) && isPrivate(pc)) {
 			Component ac = ComponentUtil.getCurrentComponent(pc, this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			boolean noCfcBase = base == null || base.getAbsName().equals(top.getAbsName());
-			if (hasDirectJavaContract() && noCfcBase) return SuperComponent.javaSuper(this);
+			if (hasJavaContract) return SuperComponent.javaSuper(this);
 			return SuperComponent.superMember(base);
 		}
 		if (superAccess) {
@@ -3118,6 +3105,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		this.cp = other.cp;
 		this.pageSource = other.pageSource;
 		this.javaSuperClass = other.javaSuperClass;
+		this.hasJavaContract = other.hasJavaContract;
 		this.javaProxy = null;
 		this.extraJavaProxies = null;
 		// this.constructorUDFs=other.constructorUDFs;

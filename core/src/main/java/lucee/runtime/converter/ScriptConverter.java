@@ -38,7 +38,9 @@ import org.w3c.dom.Node;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.commons.lang.StringUtil;
 import lucee.runtime.Component;
+import lucee.runtime.ComponentImpl;
 import lucee.runtime.ComponentScope;
+import lucee.runtime.java.ComponentProxy;
 import lucee.runtime.ComponentSpecificAccess;
 import lucee.runtime.PageContext;
 import lucee.runtime.component.Property;
@@ -280,9 +282,6 @@ public final class ScriptConverter extends ConverterSupport {
 	 * @throws ConverterException
 	 */
 	private void _serializeComponent(Component c, StringBuilder sb, Set<Object> done) throws ConverterException {
-
-
-
 		ComponentSpecificAccess cw = new ComponentSpecificAccess(Component.ACCESS_PRIVATE, c);
 
 		sb.append(goIn());
@@ -515,7 +514,8 @@ public final class ScriptConverter extends ConverterSupport {
 			// Component
 			if (object instanceof Component) {
 				Component c = (Component) object;
-				if (c.getBaseAbsName().startsWith("java:")) {
+				Component inner = c instanceof ComponentProxy ? ((ComponentProxy) c).getComponent() : c;
+				if (inner instanceof ComponentImpl && ((ComponentImpl) inner).getJavaSuperClass() != null) {
 					if (!(object instanceof Serializable)) throw new ConverterException("component [" + c.getAbsName() + "] extends a Java class but is not serializable");
 					_serializeSerializable((Serializable) object, sb);
 					deep--;

@@ -17,7 +17,6 @@
  */
 package lucee.runtime;
 
-import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -41,7 +40,6 @@ import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.exp.PageRuntimeException;
 import lucee.runtime.type.Collection;
-import lucee.runtime.type.KeyImpl;
 import lucee.runtime.type.Objects;
 import lucee.runtime.type.Struct;
 import lucee.runtime.type.UDF;
@@ -73,19 +71,7 @@ public final class StaticScope extends StructSupport implements Variables, Objec
 
 	@Override
 	public int size() {
-		ComponentPageImpl cp = cpr.get(null);
-		int s = cp == null ? 0 : cp.getStaticStruct().size();
-		int total = (base == null) ? s : base.size() + s;
-		for (Field f: JavaStaticUtil.fields(ThreadLocalPageContext.get(), c)) {
-			if (!_containsStatic(KeyImpl.init(f.getName()))) total++;
-		}
-		return total;
-	}
-
-	private boolean _containsStatic(Collection.Key key) {
-		ComponentPageImpl cp = cpr.get(null);
-		if (cp != null && cp.getStaticStruct().containsKey(key)) return true;
-		return base != null && base._containsStatic(key);
+		return _entries(new HashMap<Key, Object>(), c.getAccess(ThreadLocalPageContext.get())).size();
 	}
 
 	public Member _remove(PageContext pc, Key key) throws PageException {

@@ -24,7 +24,9 @@ import lucee.commons.lang.StringUtil;
 import lucee.runtime.ComponentImpl;
 import lucee.runtime.PageContext;
 import lucee.runtime.engine.ThreadLocalPageContext;
+import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.exp.PageRuntimeException;
 import lucee.runtime.exp.ExpressionException;
 import lucee.runtime.op.Caster;
 import lucee.runtime.type.Collection.Key;
@@ -81,7 +83,7 @@ public final class JavaStaticUtil {
 	};
 
 	public static Object get(PageContext pc, ComponentImpl cfc, Key key, Object defaultValue) throws PageException {
-		if (!hasContract(pc, cfc)) return defaultValue;
+		if (!cfc.hasJavaContract()) return defaultValue;
 		String name = key.getString();
 		Field f = findField(pc, cfc, name);
 		if (f != null) return readField(f);
@@ -91,7 +93,7 @@ public final class JavaStaticUtil {
 	}
 
 	public static Object invoke(PageContext pc, ComponentImpl cfc, Key key, Object[] args, Struct namedArgs, Object defaultValue) throws PageException {
-		if (!hasContract(pc, cfc)) return defaultValue;
+		if (!cfc.hasJavaContract()) return defaultValue;
 		if (args == null && namedArgs != null) {
 			BoundMethod bound = findNamedMethod(pc, cfc, key.getString(), namedArgs);
 			if (bound == null) return defaultValue;
@@ -104,13 +106,13 @@ public final class JavaStaticUtil {
 	}
 
 	public static boolean hasValue(PageContext pc, ComponentImpl cfc, Key key) {
-		if (!hasContract(pc, cfc)) return false;
+		if (!cfc.hasJavaContract()) return false;
 		String name = key.getString();
 		return findField(pc, cfc, name) != null;
 	}
 
 	public static boolean exists(PageContext pc, ComponentImpl cfc, Key key) {
-		if (!hasContract(pc, cfc)) return false;
+		if (!cfc.hasJavaContract()) return false;
 		String name = key.getString();
 		if (findField(pc, cfc, name) != null) return true;
 		if (findGetter(pc, cfc, name) != null) return true;
@@ -132,7 +134,7 @@ public final class JavaStaticUtil {
 
 	public static List<Field> fields(PageContext pc, ComponentImpl cfc) {
 		List<Field> out = new ArrayList<Field>();
-		if (!hasContract(pc, cfc)) return out;
+		if (!cfc.hasJavaContract()) return out;
 		Set<String> seen = new HashSet<String>();
 		for (Class<?> target: targets(pc, cfc)) {
 			for (List<Field> list: FIELDS.get(target).values()) {
@@ -158,7 +160,7 @@ public final class JavaStaticUtil {
 	}
 
 	public static String missNote(PageContext pc, ComponentImpl cfc) {
-		if (!hasContract(pc, cfc)) return "";
+		if (!cfc.hasJavaContract()) return "";
 		Class<?> base = cfc.getJavaSuperClass();
 		if (base != null) return "; the Java base [" + base.getName() + "] cannot serve it either";
 		String impl = implementsJava(pc, cfc);
@@ -264,16 +266,7 @@ public final class JavaStaticUtil {
 		Collections.sort(matched, new Comparator<BoundMethod>() {
 			@Override
 			public int compare(BoundMethod a, BoundMethod b) {
-				int sa = JavaSuperUtil.score(a.method.getParameterTypes(), a.method.isVarArgs(), a.args);
-				int sb = JavaSuperUtil.score(b.method.getParameterTypes(), b.method.isVarArgs(), b.args);
-				if (sa != sb) return sa - sb;
-				int sp = JavaSuperUtil.compareSpecificity(a.method.getParameterTypes(), b.method.getParameterTypes());
-				if (sp != 0) return sp;
-				boolean ea = a.method.getName().equals(fName);
-				boolean eb = b.method.getName().equals(fName);
-				if (ea != eb) return ea ? -1 : 1;
-				if (a.method.isVarArgs() != b.method.isVarArgs()) return a.method.isVarArgs() ? 1 : -1;
-				return Arrays.toString(a.method.getParameterTypes()).compareTo(Arrays.toString(b.method.getParameterTypes()));
+				return compareMethods(a.method, a.args, b.method, b.args, fName);
 			}
 		});
 		return matched.get(0);
@@ -311,19 +304,22 @@ public final class JavaStaticUtil {
 		Collections.sort(candidates, new Comparator<Method>() {
 			@Override
 			public int compare(Method a, Method b) {
-				int sa = JavaSuperUtil.score(a.getParameterTypes(), a.isVarArgs(), fArgs);
-				int sb = JavaSuperUtil.score(b.getParameterTypes(), b.isVarArgs(), fArgs);
-				if (sa != sb) return sa - sb;
-				int sp = JavaSuperUtil.compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
-				if (sp != 0) return sp;
-				boolean ea = a.getName().equals(fName);
-				boolean eb = b.getName().equals(fName);
-				if (ea != eb) return ea ? -1 : 1;
-				if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
-				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
+				return compareMethods(a, fArgs, b, fArgs, fName);
 			}
 		});
 		return candidates.get(0);
+	}
+	private static int compareMethods(Method a, Object[] aArgs, Method b, Object[] bArgs, String name) {
+		int sa = JavaSuperUtil.score(a.getParameterTypes(), a.isVarArgs(), aArgs);
+		int sb = JavaSuperUtil.score(b.getParameterTypes(), b.isVarArgs(), bArgs);
+		if (sa != sb) return sa - sb;
+		int sp = JavaSuperUtil.compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
+		if (sp != 0) return sp;
+		boolean ea = a.getName().equals(name);
+		boolean eb = b.getName().equals(name);
+		if (ea != eb) return ea ? -1 : 1;
+		if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
+		return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
 	}
 
 	private static Object invoke(Method m, Object[] args) throws PageException {
@@ -362,16 +358,21 @@ public final class JavaStaticUtil {
 		// explicit extendsJava interfaces (metadata is available even off-thread)
 		String impl = implementsJava(pc, cfc);
 		if (impl != null) {
-			try {
-				ClassLoader cl = pc == null ? SystemUtil.getCoreClassLoader()
-						: ComponentUtil.getClassLoader(pc, cfc, SystemUtil.getCoreClassLoader());
-				for (String part: ListUtil.listToStringArray(impl, ',')) {
-					Class<?> iface = ClassUtil.loadClass(cl, part.trim(), null);
-					if (iface != null) addInterface(iface, out, seen);
+			ClassLoader cl = pc == null ? SystemUtil.getCoreClassLoader()
+					: ComponentUtil.getClassLoader(pc, cfc, SystemUtil.getCoreClassLoader());
+			for (String part: ListUtil.listToStringArray(impl, ',')) {
+				String name = part.trim();
+				try {
+					Class<?> iface = ClassUtil.loadClass(cl, name);
+					addInterface(iface, out, seen);
 				}
-			}
-			catch (Exception e) {
-				ExceptionUtil.rethrowIfNecessary(e);
+				catch (Exception e) {
+					ExceptionUtil.rethrowIfNecessary(e);
+					ApplicationException ae = new ApplicationException(
+							"component [" + cfc.getAbsName() + "]: implementsJava interface [" + name + "] could not be loaded");
+					ExceptionUtil.initCauseEL(ae, e);
+					throw new PageRuntimeException(ae);
+				}
 			}
 		}
 		return out;
@@ -385,10 +386,6 @@ public final class JavaStaticUtil {
 		}
 	}
 
-	public static boolean hasContract(PageContext pc, ComponentImpl cfc) {
-		if (cfc.getJavaSuperClass() != null) return true;
-		return implementsJava(pc, cfc) != null || cfc.getMetaStructItem(KeyConstants._java) != null;
-	}
 
 	private static String implementsJava(PageContext pc, ComponentImpl cfc) {
 		Object o = cfc.getMetaStructItem(KeyConstants._implementsjava);

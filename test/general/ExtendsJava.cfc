@@ -66,6 +66,18 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( findNoCase( "use the implements attribute", msg ) > 0 ).toBeTrue();
 			} );
 
+			it( title="6b. an unresolvable implementsJava fails loud naming the interface", body=function() {
+				var msg = "";
+				try {
+					var x = extendsJava.BogusImplementsChild::ANY;
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "lucee.test.extendsjava.NoSuchInterface" );
+				expect( msg ).toInclude( "could not be loaded" );
+			} );
+
 			it( title="7. conflicting java bases fail loud", body=function() {
 				var msg = "";
 				try {
@@ -812,6 +824,8 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			it( title="11. structCount matches the key list and does not double-count shadowed java fields", body=function() {
 				var scope = getComponentStaticScope( "extendsJava.StaticChild" );
 				expect( structCount( scope ) ).toBe( listLen( structKeyList( scope ) ) );
+				expect( structKeyExists( scope, "SECRET" ) ).toBeFalse();
+				expect( structFind( scope, "WRITABLE" ) ).toBe( "writable" );
 			} );
 
 		} );
@@ -951,6 +965,17 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 					msg = e.message;
 				}
 				expect( msg ).toInclude( "NotSerializableException" );
+			} );
+
+			it( title="7. extendsJava serializes via evaluateJava through the direct contract", body=function() {
+				var a = new extendsJava.ExtendsJavaChild();
+				a.add( "x" );
+				var wire = serialize( a );
+				expect( left( wire, 13 ) ).toBe( "evaluateJava(" );
+				var pc = createObject( "java", "lucee.runtime.engine.ThreadLocalPageContext" ).get();
+				var b = new "lucee.runtime.interpreter.CFMLExpressionInterpreter"( false ).interpret( pc, wire );
+				expect( isInstanceOf( b, "java.util.ArrayList" ) ).toBeTrue();
+				expect( b.size() ).toBe( 1 );
 			} );
 
 		} );

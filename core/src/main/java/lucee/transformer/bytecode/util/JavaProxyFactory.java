@@ -124,8 +124,6 @@ public final class JavaProxyFactory {
 			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.STRING, Types.CLASS, Types.CLASS_ARRAY, Types.OBJECT_ARRAY });
 
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_0 = new org.objectweb.asm.commons.Method("<init>", Types.VOID, new Type[] {});
-	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_2 = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
-			new Type[] { Types.CONFIG_WEB, Types.COMPONENT });
 
 	private static final org.objectweb.asm.commons.Method CONSTRUCTOR_CONFIG_CFC_ARGS = new org.objectweb.asm.commons.Method("<init>", Types.VOID,
 			new Type[] { Types.CONFIG_WEB, Types.COMPONENT, Types.OBJECT_ARRAY, Type.getType(int.class) });
@@ -391,7 +389,7 @@ public final class JavaProxyFactory {
 				// CFMLEngineFactory.getInstance().createPageContext(null, null, null, null, null, null, null, null,
 				// null, -1, true);
 
-				// 0-arg and 2-arg ctors exist only when the base has a no-arg super(): without
+				// the 0-arg ctor exists only when the base has a no-arg super(): without
 				// one, super() wouldn't verify and the whole class would fail to load
 				if (hasNoArgSuper) {
 				// Constructor with 0 arguments
@@ -483,32 +481,6 @@ public final class JavaProxyFactory {
 					adapter.visitLabel(end);
 					adapter.visitLocalVariable("this", descriptor, null, begin, end, 0); // Correctly define 'this' as local variable 0
 					adapter.visitLocalVariable("pc", ASMUtil.getDescriptor(Types.PAGE_CONTEXT), null, begin, end, 1); // Define 'pc' as local variable 1
-					adapter.visitLocalVariable("config", CONFIG_WEB_NAME, null, begin, end, 1); // Correctly define 'config' as local variable 1
-					adapter.visitLocalVariable("cfc", COMPONENT_NAME, null, begin, end, 2); // Correctly define 'cfc' as local variable 2
-
-					adapter.endMethod();
-				}
-
-				// Constructor with 2 arguments
-				{
-					GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC, CONSTRUCTOR_CONFIG_CFC_2, null, null, cw);
-					Label begin = new Label();
-					adapter.visitLabel(begin);
-					adapter.loadThis();
-					adapter.invokeConstructor(typeExtends, SUPER_CONSTRUCTOR);
-
-					adapter.visitVarInsn(Opcodes.ALOAD, 0);
-					adapter.visitVarInsn(Opcodes.ALOAD, 1);
-					adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "config", CONFIG_WEB_NAME);
-
-					adapter.visitVarInsn(Opcodes.ALOAD, 0);
-					adapter.visitVarInsn(Opcodes.ALOAD, 2);
-					adapter.visitFieldInsn(Opcodes.PUTFIELD, classPath, "cfc", COMPONENT_NAME);
-
-					adapter.visitInsn(Opcodes.RETURN);
-					Label end = new Label();
-					adapter.visitLabel(end);
-					adapter.visitLocalVariable("this", descriptor, null, begin, end, 0); // Correctly define 'this' as local variable 0
 					adapter.visitLocalVariable("config", CONFIG_WEB_NAME, null, begin, end, 1); // Correctly define 'config' as local variable 1
 					adapter.visitLocalVariable("cfc", COMPONENT_NAME, null, begin, end, 2); // Correctly define 'cfc' as local variable 2
 
@@ -701,7 +673,7 @@ public final class JavaProxyFactory {
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,
 				// so widening is legal bytecode and CFML's public-only member lookup can see them;
 				// a CFC override already won via the cfml-first bridge (mDone)
-				if (cfc instanceof ComponentImpl && ((ComponentImpl) cfc).hasDirectJavaContract()) createSuperBridges(cw, mDone, cfc, extendz, cl, interfaces);
+				if (cfc instanceof ComponentImpl && ((ComponentImpl) cfc).hasJavaContract()) createSuperBridges(cw, mDone, cfc, extendz, cl, interfaces);
 				if (extendz != Object.class) createProtectedSuperBridges(cw, mDone, extendz, classPath);
 				// }
 				cw.visitEnd();
@@ -825,27 +797,34 @@ public final class JavaProxyFactory {
 		return c instanceof ComponentImpl ? ((ComponentImpl) c).getJavaSuperClass() : null;
 	}
 
-	private static List<Method> getBaseMethods(Class<?> base) {
-		List<Method> list = new ArrayList<Method>();
-		Class<?> clazz = base;
-		while (clazz != null && clazz != Object.class) {
-			for (Method m: clazz.getDeclaredMethods()) {
-				int mod = m.getModifiers();
-				if (Modifier.isStatic(mod)) continue;
-				if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
-				String key = methodKey(m.getName(), m.getParameterTypes(), m.getReturnType());
-				boolean dup = false;
-				for (Method x: list) {
-					if (methodKey(x.getName(), x.getParameterTypes(), x.getReturnType()).equals(key)) {
-						dup = true;
-						break;
+	private static final ClassValue<List<Method>> BASE_METHODS = new ClassValue<List<Method>>() {
+		@Override
+		protected List<Method> computeValue(Class<?> base) {
+			List<Method> list = new ArrayList<Method>();
+			Class<?> clazz = base;
+			while (clazz != null && clazz != Object.class) {
+				for (Method m: clazz.getDeclaredMethods()) {
+					int mod = m.getModifiers();
+					if (Modifier.isStatic(mod)) continue;
+					if (!Modifier.isPublic(mod) && !Modifier.isProtected(mod)) continue;
+					String key = methodKey(m.getName(), m.getParameterTypes(), m.getReturnType());
+					boolean dup = false;
+					for (Method x: list) {
+						if (methodKey(x.getName(), x.getParameterTypes(), x.getReturnType()).equals(key)) {
+							dup = true;
+							break;
+						}
 					}
+					if (!dup) list.add(m);
 				}
-				if (!dup) list.add(m);
+				clazz = clazz.getSuperclass();
 			}
-			clazz = clazz.getSuperclass();
+			return Collections.unmodifiableList(list);
 		}
-		return list;
+	};
+
+	private static List<Method> getBaseMethods(Class<?> base) {
+		return BASE_METHODS.get(base);
 	}
 
 	private static List<Class<?>> superBridgeInterfaces(Component cfc, ClassLoader cl, Class[] interfaces, Class<?> base) throws IOException {
@@ -854,7 +833,7 @@ public final class JavaProxyFactory {
 		// base's interfaces) are not, so add the ones a $super$ bridge targets
 		List<Class<?>> out = new ArrayList<Class<?>>();
 		Component cfci = cfc instanceof ComponentProxy ? ((ComponentProxy) cfc).getComponent() : cfc;
-		if (!(cfci instanceof ComponentImpl) || !((ComponentImpl) cfci).hasDirectJavaContract()) return out;
+		if (!(cfci instanceof ComponentImpl) || !((ComponentImpl) cfci).hasJavaContract()) return out;
 		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, (ComponentImpl) cfci, ComponentImpl.ACCESS_PRIVATE);
 		if (methods == null) return out;
 		Set<String> names = new HashSet<String>();
@@ -1263,8 +1242,6 @@ public final class JavaProxyFactory {
 		}
 		mDone.put(str, classRtn);
 
-
-
 		Type[] typeArgs = ASMUtil.toTypes(classArgs);
 		Type typeRtn = Type.getType(classRtn);
 
@@ -1404,17 +1381,6 @@ public final class JavaProxyFactory {
 			throws IllegalArgumentException, InstantiationException, IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException {
 		Constructor<?> constr = _clazz.getConstructor(new Class[] { ConfigWeb.class, UDF.class });
 		return constr.newInstance(new Object[] { config, udf });
-	}
-
-	private static Object newInstance(ClassLoader cl, String className, ConfigWeb config, Component cfc) throws IllegalArgumentException, InstantiationException,
-			IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException, ClassNotFoundException {
-		return newInstance(cl.loadClass(className), config, cfc);
-	}
-
-	private static Object newInstance(Class<?> _clazz, ConfigWeb config, Component cfc)
-			throws IllegalArgumentException, InstantiationException, IllegalAccessException, InvocationTargetException, SecurityException, NoSuchMethodException {
-		Constructor<?> constr = _clazz.getConstructor(new Class[] { ConfigWeb.class, Component.class });
-		return constr.newInstance(new Object[] { config, cfc });
 	}
 
 	private static Object newInstance(ClassLoader cl, String className, ConfigWeb config, Component cfc, Object[] args, int sel) throws IllegalArgumentException, InstantiationException,

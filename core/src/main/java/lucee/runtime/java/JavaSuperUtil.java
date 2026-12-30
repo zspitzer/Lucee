@@ -137,7 +137,7 @@ public final class JavaSuperUtil {
 	 */
 	public static Object callSuper(PageContext pc, ComponentImpl inner, Key name, Object[] args) throws PageException {
 		Object proxy = inner.getJavaProxy();
-		if (proxy == null && inner.hasDirectJavaContract()) proxy = Reflector.componentToClass(pc, inner);
+		if (proxy == null && inner.hasJavaContract()) proxy = Reflector.componentToClass(pc, inner);
 		if (proxy != null) {
 			String n = name.getString();
 			List<Method> bridges = superBridges(proxy, n);
