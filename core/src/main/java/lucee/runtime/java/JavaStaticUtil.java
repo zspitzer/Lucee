@@ -45,8 +45,6 @@ public final class JavaStaticUtil {
 
 	private static final Object[] EMPTY = new Object[0];
 
-	private static final ThreadLocal<Boolean> IN_CONTRACT_CHECK = new ThreadLocal<Boolean>();
-
 
 	private static final ClassValue<Map<String, List<Field>>> FIELDS = new ClassValue<Map<String, List<Field>>>() {
 		@Override
@@ -381,18 +379,7 @@ public final class JavaStaticUtil {
 
 	public static boolean hasContract(PageContext pc, ComponentImpl cfc) {
 		if (cfc.getJavaSuperClass() != null) return true;
-		// hasJavaContract -> getMetaData -> metaUDFs -> StaticScope._entries -> values/hasValue
-		// walks the CFML base chain, so ComponentImpl's per-instance reentrancy guard cannot break it
-		if (Boolean.TRUE.equals(IN_CONTRACT_CHECK.get())) return false;
-		PageContext p = ThreadLocalPageContext.get(pc);
-		if (p == null) return false;
-		IN_CONTRACT_CHECK.set(Boolean.TRUE);
-		try {
-			return cfc.hasJavaContract(p);
-		}
-		finally {
-			IN_CONTRACT_CHECK.remove();
-		}
+		return implementsJava(pc, cfc) != null || cfc.getMetaStructItem(KeyConstants._java) != null;
 	}
 
 	private static String implementsJava(PageContext pc, ComponentImpl cfc) {
