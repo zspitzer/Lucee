@@ -30,6 +30,7 @@ import lucee.runtime.op.Caster;
 import lucee.runtime.op.Decision;
 import lucee.runtime.type.Collection.Key;
 import lucee.runtime.type.KeyImpl;
+import lucee.runtime.reflection.Reflector;
 
 /**
  * Dispatch helper for components that extend a java class (extends="java:X"). The generated proxy's
@@ -38,6 +39,7 @@ import lucee.runtime.type.KeyImpl;
 public final class JavaSuperUtil {
 
 	static final int MAX_SCORE = 100;
+	public static final String SUPER_BRIDGE_PREFIX = "$super$";
 
 
 	// per-class method tables: reflection is static per class, only the args-dependent scoring is
@@ -62,6 +64,21 @@ public final class JavaSuperUtil {
 					if (list == null) map.put(key, list = new ArrayList<Method>());
 					list.add(m);
 				}
+			}
+			return map;
+		}
+	};
+
+	private static final ClassValue<Map<String, List<Method>>> SUPER_BRIDGES = new ClassValue<Map<String, List<Method>>>() {
+		@Override
+		protected Map<String, List<Method>> computeValue(Class<?> proxyClass) {
+			Map<String, List<Method>> map = new HashMap<String, List<Method>>();
+			for (Method m: proxyClass.getDeclaredMethods()) {
+				if (!m.getName().startsWith(SUPER_BRIDGE_PREFIX)) continue;
+				String key = m.getName().substring(SUPER_BRIDGE_PREFIX.length()).toLowerCase(Locale.ENGLISH);
+				List<Method> list = map.get(key);
+				if (list == null) map.put(key, list = new ArrayList<Method>());
+				list.add(m);
 			}
 			return map;
 		}
@@ -113,6 +130,29 @@ public final class JavaSuperUtil {
 		return invokeBaseMethod(m, proxy, args);
 	}
 
+	/**
+	 * super.x() into a Java base: shadowed methods use the gen-time $super$ INVOKESPECIAL bridge,
+	 * un-shadowed methods dispatch on the base (no CFML override on that signature to recurse into).
+	 */
+	public static Object callSuper(PageContext pc, ComponentImpl inner, Key name, Object[] args) throws PageException {
+		Object proxy = inner.getJavaProxy();
+		if (proxy == null && inner.getJavaSuperClass() != null) proxy = Reflector.componentToClass(pc, inner);
+		if (proxy != null) {
+			String n = name.getString();
+			List<Method> bridges = superBridges(proxy, n);
+			if (bridges != null) {
+				Method m = bestFit(bridges, n, args);
+				if (m != null) return invokeBaseMethod(m, proxy, args);
+				throw new ApplicationException("component extends=[" + inner.getJavaSuperClass().getName()
+						+ "]: super has no method with name [" + n + "] matching " + (args == null ? 0 : args.length) + " argument(s)");
+			}
+			Method m = findBaseMethod(proxy, n, args);
+			if (m == null) m = findDefaultMethod(proxy, n, args);
+			if (m != null) return invokeBaseMethod(m, proxy, args);
+		}
+		throw new ApplicationException("component extends=[" + inner.getJavaSuperClass().getName()
+				+ "]: super has no method with name [" + name.getString() + "] matching " + (args == null ? 0 : args.length) + " argument(s)");
+	}
 	/**
 	 * The base method serving this call, or null when the java base cannot: the component's own
 	 * handling (onMissingMethod, then the function error) sees the name instead.
@@ -175,13 +215,20 @@ public final class JavaSuperUtil {
 	}
 
 	private static Method resolve(Class<?> base, String name, Object[] args) {
+		return bestFit(BASE_METHODS.get(base).get(name.toLowerCase(Locale.ENGLISH)), name, args);
+	}
+
+	public static List<Method> superBridges(Object proxy, String name) {
+		return SUPER_BRIDGES.get(proxy.getClass()).get(name.toLowerCase(Locale.ENGLISH));
+	}
+
+	private static Method bestFit(List<Method> all, String name, Object[] args) {
 		final String fname = name;
 		final Object[] fargs = args;
-		List<Method> all = BASE_METHODS.get(base).get(name.toLowerCase(Locale.ENGLISH));
 		if (all == null || all.isEmpty()) return null;
 		List<Method> candidates = new ArrayList<Method>(all.size());
 		for (Method m: all) {
-			if (!m.getName().equalsIgnoreCase(name)) continue;
+			if (!exposedName(m).equalsIgnoreCase(name)) continue;
 			if (score(m.getParameterTypes(), m.isVarArgs(), args) >= MAX_SCORE) continue;
 
 			if (!Modifier.isPublic(m.getModifiers())) m.setAccessible(true);
@@ -195,15 +242,22 @@ public final class JavaSuperUtil {
 				if (sa != sb) return sa - sb;
 				int sp = compareSpecificity(a.getParameterTypes(), b.getParameterTypes());
 				if (sp != 0) return sp;
-				boolean ea = a.getName().equals(fname);
-				boolean eb = b.getName().equals(fname);
-				if (ea != eb) return ea ? -1 : 1;
+				boolean ea = exposedName(a).equals(fname);
+				boolean eb = exposedName(b).equals(fname);
 				// varargs after fixed-arity on a tie
 				if (a.isVarArgs() != b.isVarArgs()) return a.isVarArgs() ? 1 : -1;
 				return Arrays.toString(a.getParameterTypes()).compareTo(Arrays.toString(b.getParameterTypes()));
 			}
 		});
 		return candidates.get(0);
+	}
+
+	private static boolean isBridge(Method m) {
+		return m.getName().startsWith(SUPER_BRIDGE_PREFIX);
+	}
+
+	private static String exposedName(Method m) {
+		return isBridge(m) ? m.getName().substring(SUPER_BRIDGE_PREFIX.length()) : m.getName();
 	}
 
 	private static boolean isObjectGuard(Method m) {

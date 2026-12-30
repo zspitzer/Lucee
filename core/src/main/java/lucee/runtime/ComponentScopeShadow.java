@@ -147,8 +147,7 @@ public final class ComponentScopeShadow extends StructSupport implements Compone
 		if (key.equalsIgnoreCase(KeyConstants._SUPER)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(pc), component);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			if (base == null && component.getJavaSuperClass() != null)
-				throw new PageRuntimeException("component extends=[" + component.getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
+			if (base == null && component.getJavaSuperClass() != null) return SuperComponent.javaSuperInstance(component);
 			return SuperComponent.superInstance(base);
 		}
 		if (key.equalsIgnoreCase(KeyConstants._THIS)) return component.top;

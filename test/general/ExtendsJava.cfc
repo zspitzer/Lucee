@@ -533,18 +533,10 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( acc.protectedMethod() ).toBe( "prot:tok" );
 			} );
 
-			it( title="2. super and this protected from CFML", body=function() {
+			it( title="2. super and this reach a protected base method", body=function() {
 				var acc = new extendsJava.AccessChild( "tok" );
 				expect( acc.callThisProt() ).toBe( "prot:tok" );
-				var msg = "";
-				try {
-					acc.callSuperProt();
-				}
-				catch ( any e ) {
-					msg = e.message;
-				}
-				expect( findNoCase( "super", msg ) > 0 ).toBeTrue();
-				expect( findNoCase( "AccessBase", msg ) > 0 ).toBeTrue();
+				expect( acc.callSuperProt() ).toBe( "prot:tok" );
 			} );
 
 			it( title="3. package-private does not surface", body=function() {
@@ -923,7 +915,55 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 		} );
 
+		describe( "super calls into the java base", function() {
+
+			it( title="1. a CFML override reaches the shadowed Java base method without recursing", body=function() {
+				var c = new extendsJava.SuperChild();
+				expect( c.add( "a" ) ).toBeTrue();
+				expect( c.add( "b" ) ).toBeTrue();
+				expect( c.callBaseGet( 1 ) ).toBe( "a" );
+				expect( c.callBaseGet( 2 ) ).toBe( "b" );
+			} );
+
+			it( title="2. an overloaded Java base method resolves by arity and argument type", body=function() {
+				var c = new extendsJava.SuperChild();
+				c.add( "tail" );
+				expect( c.addAt( 1, "head" ) ).toBeTrue();
+				expect( c.callBaseGet( 1 ) ).toBe( "head" );
+				expect( c.callBaseGet( 2 ) ).toBe( "tail" );
+			} );
+
+			it( title="3. super reaches an un-shadowed Java base method", body=function() {
+				var c = new extendsJava.SuperChild();
+				c.add( "v" );
+				expect( c.size() ).toBe( 101 );
+			} );
+
+			it( title="4. super reaches a protected base method", body=function() {
+				var c = new extendsJava.SuperProtChild( "tok" );
+				expect( c.callSuperProt() ).toBe( "prot:tok" );
+			} );
+
+			it( title="5. a missing super method fails loud instead of hitting onMissingMethod", body=function() {
+				var c = new extendsJava.SuperChild();
+				var msg = "";
+				try {
+					c.callMissing();
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "noSuchBaseMethod" );
+			} );
+
+			it( title="6. a CFML base super chain still works above a java-extends CFC", body=function() {
+				var c = new extendsJava.SuperGrandChild();
+				expect( c.add( "x" ) ).toBe( "grand" );
+			} );
+
+		} );
 	}
+
 
 	function afterAll() {
 		application action="update" nullSupport=false;

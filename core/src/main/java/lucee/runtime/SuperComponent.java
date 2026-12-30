@@ -32,6 +32,7 @@ import lucee.runtime.dump.DumpData;
 import lucee.runtime.dump.DumpProperties;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.PageException;
+import lucee.runtime.java.JavaSuperUtil;
 import lucee.runtime.op.Duplicator;
 import lucee.runtime.type.Collection;
 import lucee.runtime.type.KeyImpl;
@@ -47,10 +48,16 @@ import lucee.runtime.type.util.StructUtil;
 public final class SuperComponent extends MemberSupport implements Component, Member {
 
 	private ComponentImpl comp;
+	private final boolean javaSuper;
 
 	private SuperComponent(ComponentImpl comp) {
+		this(comp, false);
+	}
+
+	private SuperComponent(ComponentImpl comp, boolean javaSuper) {
 		super(Component.ACCESS_PRIVATE);
 		this.comp = comp;
+		this.javaSuper = javaSuper;
 	}
 
 	@Override
@@ -62,10 +69,16 @@ public final class SuperComponent extends MemberSupport implements Component, Me
 		if (comp == null) return new DataMember(Component.ACCESS_PRIVATE, Member.MODIFIER_NONE, new StructImpl());
 		return new SuperComponent(comp);
 	}
+	public static Member javaSuper(ComponentImpl comp) {
+		return new SuperComponent(comp, true);
+	}
 
 	public static Collection superInstance(ComponentImpl comp) {
 		if (comp == null) return new StructImpl();
 		return new SuperComponent(comp);
+	}
+	public static Collection javaSuperInstance(ComponentImpl comp) {
+		return new SuperComponent(comp, true);
 	}
 
 	@Override
@@ -75,21 +88,25 @@ public final class SuperComponent extends MemberSupport implements Component, Me
 
 	@Override
 	public Object call(PageContext pc, String name, Object[] args) throws PageException {
+		if (javaSuper) return JavaSuperUtil.callSuper(pc, comp, KeyImpl.init(name), args);
 		return comp._call(pc, getAccess(), KeyImpl.init(name), null, args, true);
 	}
 
 	@Override
 	public Object call(PageContext pc, Key name, Object[] args) throws PageException {
+		if (javaSuper) return JavaSuperUtil.callSuper(pc, comp, name, args);
 		return comp._call(pc, getAccess(), name, null, args, true);
 	}
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, String name, Struct args) throws PageException {
+		if (javaSuper) throw new ApplicationException("component extends=[" + comp.getJavaSuperClass().getName() + "]: super does not support named arguments");
 		return comp._call(pc, getAccess(), KeyImpl.init(name), args, null, true);
 	}
 
 	@Override
 	public Object callWithNamedValues(PageContext pc, Key methodName, Struct args) throws PageException {
+		if (javaSuper) throw new ApplicationException("component extends=[" + comp.getJavaSuperClass().getName() + "]: super does not support named arguments");
 		return comp._call(pc, getAccess(), methodName, args, null, true);
 	}
 

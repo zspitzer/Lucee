@@ -31,6 +31,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -695,6 +696,7 @@ public final class JavaProxyFactory {
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,
 				// so widening is legal bytecode and CFML's public-only member lookup can see them;
 				// a CFC override already won via the cfml-first bridge (mDone)
+				if (javaSuper) createSuperBridges(cw, mDone, cfc, classPath, cl);
 				if (extendz != Object.class) createProtectedSuperBridges(cw, mDone, extendz, classPath);
 				// }
 				cw.visitEnd();
@@ -839,6 +841,33 @@ public final class JavaProxyFactory {
 			clazz = clazz.getSuperclass();
 		}
 		return list;
+	}
+
+	private static void createSuperBridges(ClassWriter cw, Map<String, Class> mDone, Component cfc, String className, ClassLoader cl) throws IOException {
+		Class<?> base = getJavaSuper(cfc);
+		if (base == null) return;
+		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
+		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, cfci, ComponentImpl.ACCESS_PRIVATE);
+		if (methods == null) return;
+		Set<String> names = new HashSet<String>();
+		for (SimpleMethod m: methods) names.add(m.getName().toLowerCase(Locale.ENGLISH));
+		for (Method m: getBaseMethods(base)) {
+			if (Modifier.isAbstract(m.getModifiers()) || isObjectMethod(m.getName())) continue;
+			if (!names.contains(m.getName().toLowerCase(Locale.ENGLISH))) continue;
+			String bridgeName = JavaSuperUtil.SUPER_BRIDGE_PREFIX + m.getName();
+			String str = methodKey(bridgeName, m.getParameterTypes(), m.getReturnType());
+			if (mDone.get(str) != null) continue;
+			mDone.put(str, m.getReturnType());
+			Type[] typeArgs = ASMUtil.toTypes(m.getParameterTypes());
+			Type typeRtn = Type.getType(m.getReturnType());
+			org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method(bridgeName, typeRtn, typeArgs);
+			GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PUBLIC + Opcodes.ACC_FINAL, method, null, null, cw);
+			adapter.loadThis();
+			for (int i = 0; i < typeArgs.length; i++) adapter.loadArg(i);
+			adapter.visitMethodInsn(Opcodes.INVOKESPECIAL, Type.getType(m.getDeclaringClass()).getInternalName(), m.getName(), Type.getMethodDescriptor(typeRtn, typeArgs), false);
+			adapter.returnValue();
+			adapter.endMethod();
+		}
 	}
 
 	private static void createProtectedSuperBridges(ClassWriter cw, Map<String, Class> mDone, Class<?> base, String className) {

@@ -1287,9 +1287,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && access == ACCESS_PRIVATE && key.equalsIgnoreCase(KeyConstants._super)) {
 			Component ac = ComponentUtil.getCurrentComponent(ThreadLocalPageContext.get(), this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			if (base == null && getJavaSuperClass() != null)
-				throw new PageRuntimeException("component extends=[" + getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
-			return SuperComponent.superMember(base);
+			return SuperComponent.javaSuper(base == null && getJavaSuperClass() != null ? this : base);
 			// return SuperComponent . superMember(base);
 		}
 		if (superAccess) {
@@ -1325,9 +1323,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		if (dataMember && key.equalsIgnoreCase(KeyConstants._super) && isPrivate(pc)) {
 			Component ac = ComponentUtil.getCurrentComponent(pc, this);
 			ComponentImpl base = (ComponentImpl) ac.getBaseComponent();
-			if (base == null && getJavaSuperClass() != null)
-				throw new PageRuntimeException("component extends=[" + getJavaSuperClass().getName() + "]: super is not supported on a java base, call the method on this instead");
-			return SuperComponent.superMember(base);
+			return SuperComponent.javaSuper(base == null && getJavaSuperClass() != null ? this : base);
 		}
 		if (superAccess) {
 			return _udfs.get(key);
