@@ -186,6 +186,34 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( createObject( "java", "lucee.commons.lang.ClassUtil" ).loadInstance( probeClass ).isRebound( b ) ).toBeTrue();
 			} );
 
+			it( title="cfml rehydration is lossy on a java-extends wrapper: CFC scopes survive, java base state does not", body=function( currentSpec ) {
+				var a = new LDEV1529.ArrayListChild();
+				var md5 = createObject( "java", "lucee.runtime.type.util.ComponentUtil" ).md5( a );
+				var wire = 'evaluateComponent("test.tickets.LDEV1529.ArrayListChild","' & md5 & '",{"SPIKENAME":"left"},{"SPIKENAME":"default"})';
+				var pc = createObject( "java", "lucee.runtime.engine.ThreadLocalPageContext" ).get();
+				var b = new "lucee.runtime.interpreter.CFMLExpressionInterpreter"( false ).interpret( pc, wire );
+				expect( isInstanceOf( b, "java.util.ArrayList" ) ).toBeTrue();
+				expect( b.spikeName ).toBe( "left" );
+				expect( b.size() ).toBe( 0 );
+			} );
+
+			it( title="cfml serialize fails loud on a java-extends wrapper instead of silently losing base state", body=function( currentSpec ) {
+				var a = new LDEV1529.ArrayListChild();
+				a.spikeName = "left";
+				var msg = "";
+				try {
+					serialize( a );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "cannot be serialized with CFML serialization" );
+				expect( msg ).toInclude( "java.util.ArrayList" );
+				var g = new LDEV1529.GreeterChild();
+				g.greeting = "hi";
+				expect( serialize( g ) ).toInclude( "evaluateComponent" );
+			} );
+
 			it( title="stringification needs a String-typed _toString: base toString, missing and any-typed are loud", body=function( currentSpec ) {
 				var list = new LDEV1529.PlainChild();
 				expect( list.toString() ).toBe( "[]" );
