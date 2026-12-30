@@ -591,19 +591,22 @@ public final class Reflector {
 		Component inner = src instanceof ComponentProxy ? ((ComponentProxy) src).getComponent() : src;
 		Class<?> javaSuper = inner instanceof ComponentImpl ? ((ComponentImpl) inner).getJavaSuperClass() : null;
 		if (javaSuper == null) return src;
-		Object cached = inner instanceof ComponentImpl ? ((ComponentImpl) inner).getJavaProxy() : null;
-		if (cached instanceof Component && javaSuper.isInstance(cached)) return cached;
-		try {
-			JavaAnnotation ja = getJavaAnnotation(pc, SystemUtil.getCoreClassLoader(), inner);
-			Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
-			if (_extends == null && inner instanceof ComponentImpl) _extends = ((ComponentImpl) inner).getJavaSuperClass();
-			Class<?>[] interfaces = merge(new Class<?>[] { Component.class }, extractImplements(pc, inner, ja, null, null));
-			Object proxy = JavaProxyFactory.createProxy(pc, inner, _extends, interfaces, args);
-			if (inner instanceof ComponentImpl) ((ComponentImpl) inner).setJavaProxy(proxy);
-			return proxy;
-		}
-		catch (Exception e) {
-			throw Caster.toPageException(e);
+		ComponentImpl ci = (ComponentImpl) inner;
+		synchronized (ci) {
+			Object cached = ci.getJavaProxy();
+			if (cached instanceof Component && javaSuper.isInstance(cached)) return cached;
+			try {
+				JavaAnnotation ja = getJavaAnnotation(pc, SystemUtil.getCoreClassLoader(), inner);
+				Class<?> _extends = ja != null && ja.extend != null ? ja.extend : null;
+				if (_extends == null) _extends = javaSuper;
+				Class<?>[] interfaces = merge(new Class<?>[] { Component.class }, extractImplements(pc, inner, ja, null, null));
+				Object proxy = JavaProxyFactory.createProxy(pc, inner, _extends, interfaces, args);
+				ci.setJavaProxy(proxy);
+				return proxy;
+			}
+			catch (Exception e) {
+				throw Caster.toPageException(e);
+			}
 		}
 	}
 

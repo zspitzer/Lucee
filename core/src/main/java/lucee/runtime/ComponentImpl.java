@@ -156,8 +156,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	private PageSource pageSource;
 	private ComponentPageImpl cp;
 	private Class<?> javaSuperClass;
-	private transient Object javaProxy;
-	private transient Object[] extraJavaProxies;
+	private transient volatile Object javaProxy;
+	private transient volatile Object[] extraJavaProxies;
 
 	private boolean hasJavaContract;
 	private ComponentScope scope;

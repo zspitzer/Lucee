@@ -850,15 +850,69 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( run2 ) ).toBeTrue();
 				expect( sys.identityHashCode( run1 ) == sys.identityHashCode( cl1 ) ).toBeFalse();
 			} );
+			it( title="2. concurrent toJavaProxy creates one wrapper and binds it", body=function() {
+				var pc = createObject( "java", "lucee.runtime.engine.ThreadLocalPageContext" ).get();
+				var reflector = createObject( "java", "lucee.runtime.reflection.Reflector" );
+				var sys = createObject( "java", "java.lang.System" );
+				var gate = createObject( "java", "java.util.concurrent.CountDownLatch" ).init( 2 );
+				var inner = pc.loadComponent( "extendsJava.BarrierChild" );
+				var noArgs = createObject( "java", "java.lang.reflect.Array" ).newInstance( createObject( "java", "java.lang.Object" ).getClass(), 0 );
+				var barrierClass = new extendsJava.LoaderChild().getClass().getClassLoader().loadClass( "lucee.test.extendsjava.BarrierBase" );
+				var setGate = barrierClass.getMethod( "setGate", [ gate.getClass() ] );
+				setGate.invoke( javaCast( "null", "" ), [ gate ] );
+				var start = createObject( "java", "java.util.concurrent.CountDownLatch" ).init( 2 );
+				var names = [];
+				for ( var t = 1; t <= 2; t++ ) {
+					var tname = "extendsjava-toproxy-" & t;
+					arrayAppend( names, tname );
+					thread name="#tname#" target=inner latch=start noargs=noArgs {
+						try {
+							var tpc = createObject( "java", "lucee.runtime.engine.ThreadLocalPageContext" ).get();
+							attributes.latch.countDown();
+							attributes.latch.await();
+							var p = createObject( "java", "lucee.runtime.reflection.Reflector" ).toJavaProxy( tpc, attributes.target, attributes.noargs );
+							thread.result = "ok:" & createObject( "java", "java.lang.System" ).identityHashCode( p );
+						}
+						catch ( any e ) {
+							thread.result = "err:" & e.message;
+						}
+					}
+				}
+				thread action="join" name="#arrayToList( names )#";
+				setGate.invoke( javaCast( "null", "" ), [ createObject( "java", "java.util.concurrent.CountDownLatch" ).init( 0 ) ] );
+				var hashes = {};
+				for ( var tname in names ) {
+					var th = cfthread[ tname ];
+					if ( left( th.result, 3 ) != "ok:" ) throw( "toJavaProxy thread failed: " & th.result );
+					hashes[ mid( th.result, 4 ) ] = true;
+					structDelete( cfthread, tname );
+				}
+				expect( structCount( hashes ) ).toBe( 1 );
+				var bound = reflector.toJavaProxy( pc, inner, noArgs );
+				expect( hashes.keyExists( javaCast( "string", sys.identityHashCode( bound ) ) ) ).toBeTrue();
+			} );
 
-			it( title="2. a targetless componentToClass ignores contract-specific extra proxies", body=function() {
+			it( title="3. only java-extends wrappers add Serializable", body=function() {
+				var serializable = createObject( "java", "java.lang.Class" ).forName( "java.io.Serializable" );
+				var arr = new extendsJava.ArrayListChild();
+				expect( serializable.isAssignableFrom( arr.getClass() ) ).toBeTrue();
+				var plain = createDynamicProxy( new extendsJava.PureCfc(), [ "java.lang.Runnable" ] );
+				expect( serializable.isAssignableFrom( plain.getClass() ) ).toBeFalse();
+				var closeable = createDynamicProxy( new extendsJava.CloseableChild(), [ "java.io.Closeable" ] );
+				expect( serializable.isAssignableFrom( closeable.getClass() ) ).toBeFalse();
+				var explicit = createDynamicProxy( new extendsJava.PureCfc(), [ "java.io.Serializable" ] );
+				expect( serializable.isAssignableFrom( explicit.getClass() ) ).toBeTrue();
+			} );
+
+
+			it( title="4. a targetless componentToClass ignores contract-specific extra proxies", body=function() {
 				var plain = new extendsJava.PureCfc();
 				createDynamicProxy( plain, [ "java.lang.Runnable" ] );
 				var runnable = createObject( "java", "java.lang.Class" ).forName( "java.lang.Runnable" );
 				expect( runnable.isAssignableFrom( plain.getClass() ) ).toBeFalse();
 			} );
 
-			it( title="3. equals/hashCode are inherited from the java base; only the unwrapped inner data-walks", body=function() {
+			it( title="5. equals/hashCode are inherited from the java base; only the unwrapped inner data-walks", body=function() {
 				var a = new extendsJava.ArrayListChild();
 				var b = new extendsJava.ArrayListChild();
 				a.add( "x" );

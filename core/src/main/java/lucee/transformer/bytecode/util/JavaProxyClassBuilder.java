@@ -57,15 +57,24 @@ final class JavaProxyClassBuilder {
 		Type typeExtends = Type.getType(extendz);
 		List<Class<?>> bridgeInterfaces = JavaProxyMethodEmitter.superBridgeInterfaces(cfc, cl, interfaces, extendz);
 		Type[] typeInterfaces = ASMUtil.toTypes(interfaces);
-		String[] strInterfaces = new String[typeInterfaces.length + 2 + bridgeInterfaces.size()];
+		boolean javaExtends = extendz != Object.class;
+		boolean addSerializable = javaExtends;
+		if (addSerializable) for (Type t: typeInterfaces) {
+			if ("java/io/Serializable".equals(t.getInternalName())) {
+				addSerializable = false;
+				break;
+			}
+		}
+		String[] strInterfaces = new String[typeInterfaces.length + 1 + (addSerializable ? 1 : 0) + bridgeInterfaces.size()];
 		for (int i = 0; i < typeInterfaces.length; i++) {
 			strInterfaces[i] = typeInterfaces[i].getInternalName();
 		}
 		int off = typeInterfaces.length;
 		strInterfaces[off] = Type.getType(ComponentProxy.class).getInternalName();
-		strInterfaces[off + 1] = "java/io/Serializable";
+		int bridgeOff = off + 1;
+		if (addSerializable) strInterfaces[bridgeOff++] = "java/io/Serializable";
 		for (int i = 0; i < bridgeInterfaces.size(); i++) {
-			strInterfaces[off + 2 + i] = Type.getInternalName(bridgeInterfaces.get(i));
+			strInterfaces[bridgeOff + i] = Type.getInternalName(bridgeInterfaces.get(i));
 		}
 
 		cw.visit(ASMUtil.getJavaVersionForBytecodeGeneration(), Opcodes.ACC_PUBLIC, classPath, null, typeExtends.getInternalName(), strInterfaces);
@@ -86,7 +95,7 @@ final class JavaProxyClassBuilder {
 		}
 		if (hasNoArgSuper) emitNoArgCtor(cw, typeExtends, descriptor);
 		emitArgsCtor(cw, typeExtends, descriptor, superCtors);
-		emitReadResolve(cw);
+		if (javaExtends) emitReadResolve(cw);
 		emitToComponent(cw, descriptor);
 
 		Set<Class> cDone = new HashSet<Class>();
