@@ -281,11 +281,6 @@ public final class ScriptConverter extends ConverterSupport {
 	 */
 	private void _serializeComponent(Component c, StringBuilder sb, Set<Object> done) throws ConverterException {
 
-		String base = c.getBaseAbsName();
-		if (base.startsWith("java:")) {
-			throw new ConverterException("component [" + c.getAbsName() + "] extends the Java class [" + base.substring(5)
-					+ "] and cannot be serialized with CFML serialization, because the Java base state would be lost; use Java serialization instead");
-		}
 
 
 		ComponentSpecificAccess cw = new ComponentSpecificAccess(Component.ACCESS_PRIVATE, c);
@@ -519,7 +514,14 @@ public final class ScriptConverter extends ConverterSupport {
 		try {
 			// Component
 			if (object instanceof Component) {
-				_serializeComponent((Component) object, sb, done);
+				Component c = (Component) object;
+				if (c.getBaseAbsName().startsWith("java:")) {
+					if (!(object instanceof Serializable)) throw new ConverterException("component [" + c.getAbsName() + "] extends a Java class but is not serializable");
+					_serializeSerializable((Serializable) object, sb);
+					deep--;
+					return;
+				}
+				_serializeComponent(c, sb, done);
 				deep--;
 				return;
 			}

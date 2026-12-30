@@ -197,18 +197,21 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( b.size() ).toBe( 0 );
 			} );
 
-			it( title="cfml serialize fails loud on a java-extends wrapper instead of silently losing base state", body=function( currentSpec ) {
+			it( title="cfml serialize round-trips a java-extends wrapper via evaluateJava without losing base state", body=function( currentSpec ) {
 				var a = new LDEV1529.ArrayListChild();
+				a.add( "x" );
 				a.spikeName = "left";
-				var msg = "";
-				try {
-					serialize( a );
-				}
-				catch ( any e ) {
-					msg = e.message;
-				}
-				expect( msg ).toInclude( "cannot be serialized with CFML serialization" );
-				expect( msg ).toInclude( "java.util.ArrayList" );
+				var wire = serialize( a );
+				expect( left( wire, 13 ) ).toBe( "evaluateJava(" );
+				var pc = createObject( "java", "lucee.runtime.engine.ThreadLocalPageContext" ).get();
+				var b = new "lucee.runtime.interpreter.CFMLExpressionInterpreter"( false ).interpret( pc, wire );
+				expect( isInstanceOf( b, "java.util.ArrayList" ) ).toBeTrue();
+				expect( b.size() ).toBe( 2 );
+				expect( b.get( 0 ) ).toBe( "seed" );
+				expect( b.get( 1 ) ).toBe( "x" );
+				expect( b.spikeName ).toBe( "left" );
+				var probeClass = new LDEV1529.LoaderChild().getClass().getClassLoader().loadClass( "lucee.test.ldev1529.SerProbe" );
+				expect( createObject( "java", "lucee.commons.lang.ClassUtil" ).loadInstance( probeClass ).isRebound( b ) ).toBeTrue();
 				var g = new LDEV1529.GreeterChild();
 				g.greeting = "hi";
 				expect( serialize( g ) ).toInclude( "evaluateComponent" );

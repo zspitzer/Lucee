@@ -39,6 +39,7 @@ import lucee.commons.io.res.Resource;
 import lucee.commons.lang.ExceptionUtil;
 import lucee.loader.engine.CFMLEngineFactory;
 import lucee.runtime.PageContext;
+import lucee.runtime.PageContextImpl;
 import lucee.runtime.coder.Base64Coder;
 import lucee.runtime.coder.CoderException;
 import lucee.runtime.config.Config;
@@ -161,6 +162,13 @@ public final class JavaConverter extends ConverterSupport implements BinaryConve
 				return super.resolveClass(desc);
 			}
 			catch (ClassNotFoundException cnf) {
+				// generated java-extends proxy classes live in the RPC classloader of the active request
+				PageContext pc = ThreadLocalPageContext.get();
+				if (pc instanceof PageContextImpl pci) {
+					clazz = ResolvedClassCache.forName(name, pci.getRPCClassLoader());
+					if (clazz != null) return clazz;
+				}
+
 				// the class may be contributed by an installed extension and therefore not visible to the
 				// core engine classloader (e.g. the mail extension's MailSpoolerTask persisted by the
 				// spooler). Resolve it through the extension's maven artifacts and reuse that loader.
