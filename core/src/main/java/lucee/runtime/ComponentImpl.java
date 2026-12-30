@@ -575,15 +575,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 	public void init(PageContext pageContext, ComponentPageImpl componentPage, boolean executeConstr) throws PageException {
 		this.pageSource = componentPage.getPageSource();
 
-		String javaExtend = null;
 		// explicit extendsJava (mirrors extends="java:fqn")
-		if (properties.meta != null) {
-			Object ej = properties.meta.get(KeyConstants._extendsjava, null);
-			if (ej != null) {
-				String s = Caster.toString(ej, "").trim();
-				if (!StringUtil.isEmpty(s)) javaExtend = s;
-			}
-		}
+		String javaExtend = explicitJavaExtend();
 		// extends
 		String extend = properties.extend.trim();
 		if (!StringUtil.isEmpty(extend)) {
@@ -2358,7 +2351,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 			if (existing != null) {
 				if (existing.getModifier() == Member.MODIFIER_FINAL) {
 					throw new ExpressionException("Attempt to modify a 'final' member [" + key + "] within the 'this' scope of the component [" + cp.getComponentName()
-							+ "]. This member is declared as 'final' in the base component [" + (base == null ? top.properties.extend : base.cp.getComponentName())
+						+ "]. This member is declared as 'final' in the base component [" + (base == null ? top.effectiveExtend() : base.cp.getComponentName())
 							+ "] or a component extended by it, and cannot be overridden.");
 				}
 

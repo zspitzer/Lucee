@@ -41,7 +41,7 @@ public final class JavaSuperUtil {
 
 
 	// per-class method tables: reflection is static per class, only the args-dependent scoring is
-	// per call (ClassValue keeps the cache weigth-free for classloader disposal)
+	// per call (ClassValue keeps the cache weight-free for classloader disposal)
 	private static final ClassValue<Map<String, List<Method>>> BASE_METHODS = new ClassValue<Map<String, List<Method>>>() {
 		@Override
 		protected Map<String, List<Method>> computeValue(Class<?> base) {

@@ -163,7 +163,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( t.getName() ).toBe( "worker" );
 			} );
 
-			it( title="4. named args reach the super ctor with no init â€” call order", body=function() {
+			it( title="4. named args reach the super ctor with no init — call order", body=function() {
 				var t = new extendsJava.NoInitThread( name="worker" );
 				expect( t.getName() ).toBe( "worker" );
 			} );
@@ -426,7 +426,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 			it( title="2. a CFC extending a java base serves the base's interface abstract with typed params", body=function() {
 				var e = new extendsJava.AiEngineChild();
 				// 0-arg getters erase alike on params, so CFML-side works either way; the declared
-				// return is the java-side case â€” the next test
+				// return is the java-side case — the next test
 				expect( arrayLen( e.getModels() ) ).toBe( 0 );
 				// the base's final 1-arg createSession calls the 6-arg abstract; the CFC's 6-arg is
 				// bridged with the declared signature and serves it, so no AbstractMethodError
@@ -435,7 +435,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 
 			it( title="3. a 0-arg interface abstract the CFC serves is callable java-side (base template method)", body=function() {
 				var e = new extendsJava.AiEngineChild();
-				// The base's getModels(List) template calls getModels() â€” a java-side invoke on the
+				// The base's getModels(List) template calls getModels() — a java-side invoke on the
 				// wrapper. The CFC's 0-arg getModels must carry the declared List return: the cfml-first
 				// loose Object bridge would claim the slot and dedupe the declared delegate away, leaving
 				// the abstract open -> AbstractMethodError. Returns the CFC's [] (not the sentinel), so
@@ -564,7 +564,7 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var child = new extendsJava.ProtectedFinalChild();
 				// protected non-final hook: bridged, and the CFML-first override wins
 				expect( child.callOpen() ).toBe( "open-cfml" );
-				// protected final: not bridged (cannot override final), but callable â€” base dispatch runs the real java method
+				// protected final: not bridged (cannot override final), but callable — base dispatch runs the real java method
 				expect( child.callFinal() ).toBe( "final-ok" );
 			} );
 

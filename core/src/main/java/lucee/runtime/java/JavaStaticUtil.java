@@ -351,19 +351,19 @@ public final class JavaStaticUtil {
 			}
 		}
 		pc = ThreadLocalPageContext.get(pc);
-		if (pc != null) {
-			String impl = implementsJava(pc, cfc);
-			if (impl != null) {
-				try {
-					ClassLoader cl = ComponentUtil.getClassLoader(pc, cfc, SystemUtil.getCoreClassLoader());
-					for (String part: ListUtil.listToStringArray(impl, ',')) {
-						Class<?> iface = ClassUtil.loadClass(cl, part.trim(), null);
-						if (iface != null) addInterface(iface, out, seen);
-					}
+		// explicit extendsJava interfaces (metadata is available even off-thread)
+		String impl = implementsJava(pc, cfc);
+		if (impl != null) {
+			try {
+				ClassLoader cl = pc == null ? SystemUtil.getCoreClassLoader()
+						: ComponentUtil.getClassLoader(pc, cfc, SystemUtil.getCoreClassLoader());
+				for (String part: ListUtil.listToStringArray(impl, ',')) {
+					Class<?> iface = ClassUtil.loadClass(cl, part.trim(), null);
+					if (iface != null) addInterface(iface, out, seen);
 				}
-				catch (Exception e) {
-					ExceptionUtil.rethrowIfNecessary(e);
-				}
+			}
+			catch (Exception e) {
+				ExceptionUtil.rethrowIfNecessary(e);
 			}
 		}
 		return out;

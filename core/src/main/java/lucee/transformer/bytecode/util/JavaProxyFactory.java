@@ -460,9 +460,6 @@ public final class JavaProxyFactory {
 					adapter.visitVarInsn(Opcodes.ALOAD, 0);
 					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("setJavaProxy", Types.VOID, new Type[] { Types.OBJECT }));
 
-					// Run the CFML init like `new X()` does — the java-factory path
-					// (ClassUtil.loadInstance on the proxy class) must be equivalent to
-					// new. init's return value is dropped: a ctor returns this, not
 					// Run the CFML init once when it can be called with no args — the
 					// java-factory path (ClassUtil.loadInstance on the proxy class). An
 					// init with params lacking defaults belongs to the factory (it calls
