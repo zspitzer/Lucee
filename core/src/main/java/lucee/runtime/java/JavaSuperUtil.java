@@ -20,6 +20,7 @@ import lucee.commons.lang.ExceptionUtil;
 import lucee.runtime.Component;
 import lucee.runtime.ComponentImpl;
 import lucee.runtime.PageContext;
+import lucee.runtime.engine.ThreadLocalPageContext;
 import lucee.runtime.exp.ApplicationException;
 import lucee.runtime.exp.PageException;
 import lucee.runtime.component.Member;
@@ -343,13 +344,14 @@ public final class JavaSuperUtil {
 	private static boolean castable(Class<?> t, Object a) {
 		if (a == null) return false;
 		if (t == String.class) return a instanceof String || Decision.isSimpleValue(a);
-		if (t == boolean.class || t == Boolean.class) return true;
+		if (t == boolean.class || t == Boolean.class) return a instanceof Boolean || a instanceof Number || a instanceof String;
 		if (t == char.class || t == Character.class) {
 			if (a instanceof Character) return true;
 			return a instanceof String && ((String) a).length() == 1;
 		}
 		if (t == byte.class || t == Byte.class || t == short.class || t == Short.class || t == int.class || t == Integer.class || t == long.class || t == Long.class
 				|| t == float.class || t == Float.class || t == double.class || t == Double.class) return isNumber(a);
+		if (t.isInterface() && a instanceof Component) return true;
 		return false;
 	}
 
@@ -459,19 +461,24 @@ public final class JavaSuperUtil {
 	private static Object convertParam(Class<?> t, Object a) throws PageException {
 		if (a == null) return null;
 		if (t.isInstance(a)) return a;
+		if (t.isInterface() && a instanceof Component) return Caster.castTo(ThreadLocalPageContext.get(), t, a);
 		if (t == String.class) return Caster.toString(a);
-		if (t == boolean.class || t == Boolean.class) return Caster.toBooleanValue(a, false);
+		if (t == boolean.class || t == Boolean.class) {
+			Boolean b = Caster.toBoolean(a, null);
+			if (b != null) return b;
+			throw new ApplicationException("cannot convert [" + Caster.toString(a, null) + "] to boolean");
+		}
 		if (t == char.class || t == Character.class) {
 			String s = Caster.toString(a, null);
 			if (s != null && s.length() == 1) return Character.valueOf(s.charAt(0));
 			throw new ApplicationException("cannot convert [" + Caster.toString(a, null) + "] to char");
 		}
-		if (t == byte.class || t == Byte.class) return Byte.valueOf((byte) Caster.toIntValue(a, 0));
-		if (t == short.class || t == Short.class) return Short.valueOf((short) Caster.toIntValue(a, 0));
-		if (t == int.class || t == Integer.class) return Integer.valueOf(Caster.toIntValue(a, 0));
-		if (t == long.class || t == Long.class) return Long.valueOf(Caster.toLongValue(a, 0L));
-		if (t == float.class || t == Float.class) return Caster.toFloat(Caster.toDouble(a, 0d));
-		if (t == double.class || t == Double.class) return Double.valueOf(Caster.toDouble(a, 0d));
+		if (t == byte.class || t == Byte.class) return Byte.valueOf(Caster.toByteValue(a));
+		if (t == short.class || t == Short.class) return Short.valueOf(Caster.toShortValue(a));
+		if (t == int.class || t == Integer.class) return Integer.valueOf(Caster.toIntValue(a));
+		if (t == long.class || t == Long.class) return Long.valueOf(Caster.toLongValue(a));
+		if (t == float.class || t == Float.class) return Caster.toFloatValue(a);
+		if (t == double.class || t == Double.class) return Double.valueOf(Caster.toDoubleValue(a));
 		if (t.isArray()) return toNativeArray(t, a);
 		return a;
 	}

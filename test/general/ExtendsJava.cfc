@@ -246,6 +246,44 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( arr.size() ).toBe( 1 );
 			} );
 
+
+			it( title="14. createObject on a base with no no-arg constructor fails loud naming the arity", body=function() {
+				var msg = "";
+				try {
+					createObject( "component", "extendsJava.CovariantChild" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "no public or protected constructor matching 0 argument(s)" );
+			} );
+
+			it( title="15. concurrent new of a fresh java-extends CFC yields independent wrappers", body=function() {
+				var threadCount = 8;
+				var threadNames = [];
+				for ( var t = 1; t <= threadCount; t++ ) {
+					var tname = "extendsjava-new-" & t;
+					arrayAppend( threadNames, tname );
+					thread name="#tname#" tid=t {
+						try {
+							var c = new extendsJava.ConcurrentChild();
+							c.add( "t" & attributes.tid );
+							thread.result = "ok:" & c.getClass().getSuperclass().getName() & ":" & c.size();
+						}
+						catch ( any e ) {
+							thread.result = "err:" & e.message;
+						}
+					}
+				}
+				thread action="join" name="#arrayToList( threadNames )#";
+				for ( var tname in threadNames ) {
+					var th = cfthread[ tname ];
+					if ( th.status != "COMPLETED" ) throw( object=th.error );
+					expect( th.result ).toBe( "ok:java.util.ArrayList:1" );
+					structDelete( cfthread, tname );
+				}
+			} );
+
 		} );
 
 		describe( "dispatch: CFML-first overrides, base-first fallback and identity", function() {
@@ -403,6 +441,58 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var impl = new extendsJava.IdentChild();
 				expect( impl.callIfSecret() ).toBe( "s3cret" );
 				expect( impl.callHelper() ).toBe( "helper-ok" );
+			} );
+
+
+			it( title="16. boolean and numeric base params accept CFML-friendly values", body=function() {
+				var c = new extendsJava.DispatchChild();
+				expect( c.setFlag( true ) ).toBe( "flag:true" );
+				expect( c.setFlag( false ) ).toBe( "flag:false" );
+				expect( c.setFlag( 1 ) ).toBe( "flag:true" );
+				expect( c.setFlag( "true" ) ).toBe( "flag:true" );
+				expect( c.setCount( 3 ) ).toBe( "count:3" );
+				expect( c.setCount( "7" ) ).toBe( "count:7" );
+			} );
+
+			it( title="17. a non-boolean argument fails loud instead of becoming false", body=function() {
+				var c = new extendsJava.DispatchChild();
+				var msg = "";
+				try {
+					c.setFlag( "maybe" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg.length() > 0 ).toBeTrue();
+				msg = "";
+				try {
+					c.setFlag( {} );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg.length() > 0 ).toBeTrue();
+				expect( c.getLast() ).toBe( "none" );
+			} );
+
+			it( title="18. a non-numeric argument fails loud instead of becoming 0", body=function() {
+				var c = new extendsJava.DispatchChild();
+				var msg = "";
+				try {
+					c.setCount( "abc" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg.length() > 0 ).toBeTrue();
+				expect( c.getLast() ).toBe( "none" );
+			} );
+
+
+			it( title="19. a CFC implementing a java interface is accepted as a base method argument", body=function() {
+				var c = new extendsJava.DispatchChild();
+				var impl = new extendsJava.PureImplChild();
+				expect( c.useCallback( impl ) ).toBe( "cb:s3cret" );
 			} );
 
 		} );
@@ -718,6 +808,12 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				expect( msg.length() > 0 ).toBeTrue();
 			} );
 
+
+			it( title="11. structCount matches the key list and does not double-count shadowed java fields", body=function() {
+				var scope = getComponentStaticScope( "extendsJava.StaticChild" );
+				expect( structCount( scope ) ).toBe( listLen( structKeyList( scope ) ) );
+			} );
+
 		} );
 
 		describe( "wrapper identity, conversions and equality", function() {
@@ -965,6 +1061,30 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var c = new extendsJava.SuperGreeterChild();
 				expect( c.wave() ).toBe( "super:wave-default" );
 				expect( c.waveTwice() ).toBe( "super:wave-default+super:wave-default" );
+			} );
+
+
+			it( title="8. super does not accept named arguments", body=function() {
+				var c = new extendsJava.SuperChild();
+				var msg = "";
+				try {
+					c.addNamed( "x" );
+				}
+				catch ( any e ) {
+					msg = e.message;
+				}
+				expect( msg ).toInclude( "super does not support named arguments" );
+			} );
+
+
+			it( title="9. super reaches a default method declared on a parent interface", body=function() {
+				var c = new extendsJava.ParentWaveChild();
+				expect( c.ping() ).toBe( "super:parent-default" );
+			} );
+
+			it( title="10. super reaches a default method declared on the java base's interface", body=function() {
+				var l = new extendsJava.SuperListChild();
+				expect( isInstanceOf( l.spliterator(), "java.util.Spliterator" ) ).toBeTrue();
 			} );
 
 		} );

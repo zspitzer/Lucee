@@ -21,4 +21,8 @@ component extends="java:java.util.ArrayList" {
 	function callMissing() {
 		return super.noSuchBaseMethod();
 	}
+
+	function addNamed( element ) {
+		return super.add( element = arguments.element );
+	}
 }

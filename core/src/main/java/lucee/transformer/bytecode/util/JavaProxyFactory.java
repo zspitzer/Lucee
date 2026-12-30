@@ -331,16 +331,21 @@ public final class JavaProxyFactory {
 
 		Type typeExtends = Type.getType(extendz);
 
+		List<Class<?>> bridgeInterfaces = superBridgeInterfaces(cfc, cl, interfaces, extendz);
 		String[] strInterfaces;
 		{
 			Type[] typeInterfaces = ASMUtil.toTypes(interfaces);
 			Type cp = Type.getType(ComponentProxy.class);
-			strInterfaces = new String[typeInterfaces.length + 2];
+			strInterfaces = new String[typeInterfaces.length + 2 + bridgeInterfaces.size()];
 			for (int i = 0; i < typeInterfaces.length; i++) {
 				strInterfaces[i] = typeInterfaces[i].getInternalName();
 			}
-			strInterfaces[typeInterfaces.length] = cp.getInternalName();
-			strInterfaces[typeInterfaces.length + 1] = "java/io/Serializable";
+			int off = typeInterfaces.length;
+			strInterfaces[off] = cp.getInternalName();
+			strInterfaces[off + 1] = "java/io/Serializable";
+			for (int i = 0; i < bridgeInterfaces.size(); i++) {
+				strInterfaces[off + 2 + i] = Type.getInternalName(bridgeInterfaces.get(i));
+			}
 		}
 
 		String className = createClassName("cfc", cfc, dp.getDirectory(), extendz, interfaces);
@@ -696,7 +701,7 @@ public final class JavaProxyFactory {
 				// protected base methods get a public super-bridge: the generated proxy is a subclass,
 				// so widening is legal bytecode and CFML's public-only member lookup can see them;
 				// a CFC override already won via the cfml-first bridge (mDone)
-				if (cfc instanceof ComponentImpl && ((ComponentImpl) cfc).hasDirectJavaContract()) createSuperBridges(cw, mDone, cfc, classPath, cl, interfaces);
+				if (cfc instanceof ComponentImpl && ((ComponentImpl) cfc).hasDirectJavaContract()) createSuperBridges(cw, mDone, cfc, extendz, cl, interfaces);
 				if (extendz != Object.class) createProtectedSuperBridges(cw, mDone, extendz, classPath);
 				// }
 				cw.visitEnd();
@@ -843,9 +848,34 @@ public final class JavaProxyFactory {
 		return list;
 	}
 
-	private static void createSuperBridges(ClassWriter cw, Map<String, Class> mDone, Component cfc, String className, ClassLoader cl, Class[] interfaces) throws IOException {
-		Class<?> base = getJavaSuper(cfc);
-		if (base == null) base = Object.class;
+	private static List<Class<?>> superBridgeInterfaces(Component cfc, ClassLoader cl, Class[] interfaces, Class<?> base) throws IOException {
+		// INVOKESPECIAL on a default method requires its declaring interface to be a direct
+		// superinterface of the generated class — inherited defaults (parent interfaces, the java
+		// base's interfaces) are not, so add the ones a $super$ bridge targets
+		List<Class<?>> out = new ArrayList<Class<?>>();
+		Component cfci = cfc instanceof ComponentProxy ? ((ComponentProxy) cfc).getComponent() : cfc;
+		if (!(cfci instanceof ComponentImpl) || !((ComponentImpl) cfci).hasDirectJavaContract()) return out;
+		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, (ComponentImpl) cfci, ComponentImpl.ACCESS_PRIVATE);
+		if (methods == null) return out;
+		Set<String> names = new HashSet<String>();
+		for (SimpleMethod m: methods) names.add(m.getName().toLowerCase(Locale.ENGLISH));
+		List<Method> candidates = new ArrayList<Method>();
+		Set<Class<?>> seen = new HashSet<Class<?>>();
+		for (Class<?> iface: interfaces) JavaSuperUtil.collectDefaultMethods(iface, candidates, seen);
+		for (Class<?> iface: getBaseInterfaces(base)) JavaSuperUtil.collectDefaultMethods(iface, candidates, seen);
+		Set<Class<?>> direct = new HashSet<Class<?>>();
+		for (Class<?> iface: interfaces) direct.add(iface);
+		for (Method m: candidates) {
+			if (Modifier.isAbstract(m.getModifiers()) || isObjectMethod(m.getName())) continue;
+			if (!names.contains(m.getName().toLowerCase(Locale.ENGLISH))) continue;
+			Class<?> iface = m.getDeclaringClass();
+			if (!iface.isInterface() || !direct.add(iface)) continue;
+			out.add(iface);
+		}
+		return out;
+	}
+
+	private static void createSuperBridges(ClassWriter cw, Map<String, Class> mDone, Component cfc, Class<?> base, ClassLoader cl, Class[] interfaces) throws IOException {
 		ComponentImpl cfci = cfc instanceof ComponentImpl ? (ComponentImpl) cfc : (ComponentImpl) ((ComponentProxy) cfc).getComponent();
 		List<SimpleMethod> methods = ComponentImpl.getSimpleMethods(cl, cfci, ComponentImpl.ACCESS_PRIVATE);
 		if (methods == null) return;

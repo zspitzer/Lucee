@@ -124,13 +124,21 @@ public final class JavaStaticUtil {
 
 	public static Map<Key, Object> values(PageContext pc, ComponentImpl cfc) throws PageException {
 		Map<Key, Object> out = new LinkedHashMap<Key, Object>();
+		for (Field f: fields(pc, cfc)) {
+			out.put(KeyImpl.init(f.getName()), readField(f));
+		}
+		return out;
+	}
+
+	public static List<Field> fields(PageContext pc, ComponentImpl cfc) {
+		List<Field> out = new ArrayList<Field>();
 		if (!hasContract(pc, cfc)) return out;
 		Set<String> seen = new HashSet<String>();
 		for (Class<?> target: targets(pc, cfc)) {
 			for (List<Field> list: FIELDS.get(target).values()) {
 				for (Field f: list) {
 					if (!seen.add(f.getName().toLowerCase(Locale.ENGLISH))) break;
-					out.put(KeyImpl.init(f.getName()), readField(f));
+					out.add(f);
 				}
 			}
 		}
