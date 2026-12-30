@@ -839,6 +839,11 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 					expect( msg ).toInclude( "extends=[java:lucee.test.ldev1529.PrivateBase]" );
 				} );
 
+				it( title="getMetaData names the java base for both extends and extendsJava", body=function( currentSpec ) {
+					expect( getMetaData( new LDEV1529.ArrayListChild() ).extends ).toBe( "java:java.util.ArrayList" );
+					expect( getMetaData( new LDEV1529.ExtendsJavaChild() ).extends ).toBe( "java:java.util.ArrayList" );
+				} );
+
 				it( title="conflicting java bases fail loud", body=function( currentSpec ) {
 					var msg = "";
 					try {

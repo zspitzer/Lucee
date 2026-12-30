@@ -1477,7 +1477,8 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		table.setComment("Only the functions and data members that are accessible from your location are displayed");
 
 		// Extends
-		if (!StringUtil.isEmpty(top.properties.extend, true)) table.appendRow(1, new SimpleDumpData("Extends"), new SimpleDumpData(top.properties.extend));
+		String extend = top.effectiveExtend();
+		if (!StringUtil.isEmpty(extend, true)) table.appendRow(1, new SimpleDumpData("Extends"), new SimpleDumpData(extend));
 
 		// Interfaces
 		if (!StringUtil.isEmpty(top.properties.implement, true)) table.appendRow(1, new SimpleDumpData("Implements"), new SimpleDumpData(top.properties.implement));
@@ -2069,6 +2070,7 @@ public final class ComponentImpl extends StructSupport implements IteratorablePr
 		Struct ex = null;
 		if (comp.base != null) ex = getMetaData(access, pc, comp.base, true, useCache);
 		if (ex != null) sct.set(KeyConstants._extends, ex);
+		else if (comp.getJavaSuperClass() != null) sct.set(KeyConstants._extends, comp.effectiveExtend());
 
 		// implements
 		if (comp.absFin != null) {
