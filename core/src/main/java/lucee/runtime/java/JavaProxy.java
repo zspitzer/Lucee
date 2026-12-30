@@ -82,6 +82,8 @@ public final class JavaProxy {
 			pc = ThreadLocalPageContext.get();
 			// create PageContext if necessary
 			if (pc == null) {
+				// config is transient on the generated wrapper — null after Java deserialization
+				if (config == null) config = ThreadLocalPageContext.getConfigWeb();
 				pc = ThreadUtil.createDummyPageContext(config);
 				unregister = true;
 				pc.addPageSource(cfc.getPageSource(), true);

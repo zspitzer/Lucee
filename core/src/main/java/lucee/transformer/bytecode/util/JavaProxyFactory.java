@@ -334,11 +334,12 @@ public final class JavaProxyFactory {
 		{
 			Type[] typeInterfaces = ASMUtil.toTypes(interfaces);
 			Type cp = Type.getType(ComponentProxy.class);
-			strInterfaces = new String[typeInterfaces.length + 1];
+			strInterfaces = new String[typeInterfaces.length + 2];
 			for (int i = 0; i < typeInterfaces.length; i++) {
 				strInterfaces[i] = typeInterfaces[i].getInternalName();
 			}
 			strInterfaces[typeInterfaces.length] = cp.getInternalName();
+			strInterfaces[typeInterfaces.length + 1] = "java/io/Serializable";
 		}
 
 		String className = createClassName("cfc", cfc, dp.getDirectory(), extendz, interfaces);
@@ -365,7 +366,7 @@ public final class JavaProxyFactory {
 				// field Component
 				FieldVisitor _fv = cw.visitField(Opcodes.ACC_PUBLIC, "cfc", COMPONENT_NAME, null, null);
 				_fv.visitEnd();
-				_fv = cw.visitField(Opcodes.ACC_PRIVATE, "config", CONFIG_WEB_NAME, null, null);
+				_fv = cw.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_TRANSIENT, "config", CONFIG_WEB_NAME, null, null);
 				_fv.visitEnd();
 
 
@@ -626,6 +627,20 @@ public final class JavaProxyFactory {
 					adapter.visitLocalVariable("sel", Type.getType(int.class).getDescriptor(), null, begin, end, 4);
 					adapter.endMethod();
 				}
+				// readResolve: rebind the inner's javaProxy back-ref after Java deserialization
+				{
+					org.objectweb.asm.commons.Method method = new org.objectweb.asm.commons.Method("readResolve", Type.getType(Object.class), new Type[0]);
+					GeneratorAdapter adapter = new GeneratorAdapter(Opcodes.ACC_PRIVATE, method, null, null, cw);
+					adapter.loadThis();
+					adapter.visitFieldInsn(Opcodes.GETFIELD, classPath, "cfc", COMPONENT_NAME);
+					adapter.visitTypeInsn(Opcodes.CHECKCAST, Type.getInternalName(ComponentImpl.class));
+					adapter.loadThis();
+					adapter.invokeVirtual(Type.getType(ComponentImpl.class), new org.objectweb.asm.commons.Method("setJavaProxy", Types.VOID, new Type[] { Types.OBJECT }));
+					adapter.loadThis();
+					adapter.returnValue();
+					adapter.endMethod();
+				}
+
 
 
 				// create toComponent

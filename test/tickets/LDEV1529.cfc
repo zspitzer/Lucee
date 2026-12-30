@@ -166,6 +166,25 @@ component extends="org.lucee.cfml.test.LuceeTestCase" {
 				var innerB = b.getClass().getMethod( "getComponent", [] ).invoke( b, [] );
 				expect( innerA.equals( innerB ) ).toBeFalse();
 			} );
+			it( title="java serialization round-trips the wrapper, base state and rebinds javaProxy", body=function( currentSpec ) {
+				var a = new LDEV1529.ArrayListChild();
+				a.add( "x" );
+				a.spikeName = "left";
+				var baos = createObject( "java", "java.io.ByteArrayOutputStream" ).init();
+				createObject( "java", "java.io.ObjectOutputStream" ).init( baos ).writeObject( a );
+				var bais = createObject( "java", "java.io.ByteArrayInputStream" ).init( baos.toByteArray() );
+				var ois = createObject( "java", "lucee.runtime.converter.JavaConverter$ObjectInputStreamImpl" ).init( a.getClass().getClassLoader(), bais );
+				var b = ois.readObject();
+				expect( isInstanceOf( b, "java.util.ArrayList" ) ).toBeTrue();
+				expect( b.size() ).toBe( 2 );
+				expect( b.get( 0 ) ).toBe( "seed" );
+				expect( b.get( 1 ) ).toBe( "x" );
+				expect( b.spikeName ).toBe( "left" );
+				b.add( "y" );
+				expect( b.size() ).toBe( 3 );
+				var probeClass = new LDEV1529.LoaderChild().getClass().getClassLoader().loadClass( "lucee.test.ldev1529.SerProbe" );
+				expect( createObject( "java", "lucee.commons.lang.ClassUtil" ).loadInstance( probeClass ).isRebound( b ) ).toBeTrue();
+			} );
 
 			it( title="stringification needs a String-typed _toString: base toString, missing and any-typed are loud", body=function( currentSpec ) {
 				var list = new LDEV1529.PlainChild();
